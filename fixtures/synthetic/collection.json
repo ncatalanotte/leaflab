@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "plants": [
+    {
+      "id": "fern-01",
+      "species": "Anthurium crystallinum",
+      "nickname": "North window",
+      "medium": "Bark blend"
+    },
+    {
+      "id": "fern-02",
+      "species": "Anthurium crystallinum",
+      "nickname": "Propagation shelf",
+      "medium": "Moss"
+    }
+  ],
+  "leaves": [
+    {
+      "id": "ref",
+      "plant_id": "fern-01",
+      "number": 1,
+      "emergence": "2024-03-01T18:00:00+00:00",
+      "status": "length_stable",
+      "final": 10.625,
+      "stable_at": "2024-03-21T18:00:00+00:00",
+      "medium": "Bark blend"
+    },
+    {
+      "id": "summary",
+      "plant_id": "fern-01",
+      "number": 2,
+      "status": "length_stable",
+      "final": 9.5,
+      "stressed": true,
+      "reference_eligible": false,
+      "final_quality": "approximate"
+    },
+    {
+      "id": "active",
+      "plant_id": "fern-01",
+      "number": 3,
+      "emergence": "2024-04-15T18:00:00+00:00",
+      "status": "expanding",
+      "medium": "Bark blend"
+    }
+  ],
+  "measurements": [
+    {
+      "id": "ref-0",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-01T18:00:00+00:00",
+      "original": "2.625",
+      "length_in": 2.625,
+      "unit": "in",
+      "precision": "approximate",
+      "quality": "observed",
+      "request_id": "request-ref-0"
+    },
+    {
+      "id": "ref-1",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-05T18:00:00+00:00",
+      "original": "4",
+      "length_in": 4,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-1"
+    },
+    {
+      "id": "ref-2",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-07T18:00:00+00:00",
+      "original": "4.875",
+      "length_in": 4.875,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-2"
+    },
+    {
+      "id": "ref-3",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-09T18:00:00+00:00",
+      "original": "5.25",
+      "length_in": 5.25,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-3"
+    },
+    {
+      "id": "ref-4",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-11T18:00:00+00:00",
+      "original": "6.75",
+      "length_in": 6.75,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-4"
+    },
+    {
+      "id": "ref-5",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-13T18:00:00+00:00",
+      "original": "8.25",
+      "length_in": 8.25,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-5"
+    },
+    {
+      "id": "ref-6",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-15T18:00:00+00:00",
+      "original": "9.125",
+      "length_in": 9.125,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-6"
+    },
+    {
+      "id": "ref-7",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-17T18:00:00+00:00",
+      "original": "9.625",
+      "length_in": 9.625,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-7"
+    },
+    {
+      "id": "ref-8",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-19T18:00:00+00:00",
+      "original": "10.25",
+      "length_in": 10.25,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-8"
+    },
+    {
+      "id": "ref-9",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-21T18:00:00+00:00",
+      "original": "10.625",
+      "length_in": 10.625,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-9"
+    },
+    {
+      "id": "ref-10",
+      "leaf_id": "ref",
+      "observed_at": "2024-03-22T18:00:00+00:00",
+      "original": "10.625",
+      "length_in": 10.625,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-ref-10"
+    },
+    {
+      "id": "active-0",
+      "leaf_id": "active",
+      "observed_at": "2024-04-15T18:00:00+00:00",
+      "original": "3.125",
+      "length_in": 3.125,
+      "unit": "in",
+      "precision": "approximate",
+      "quality": "observed",
+      "request_id": "request-active-0"
+    },
+    {
+      "id": "active-1",
+      "leaf_id": "active",
+      "observed_at": "2024-04-16T12:00:00+00:00",
+      "original": "3.375",
+      "length_in": 3.375,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-active-1"
+    },
+    {
+      "id": "active-2",
+      "leaf_id": "active",
+      "observed_at": "2024-04-17T00:00:00+00:00",
+      "original": "4.125",
+      "length_in": 4.125,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-active-2"
+    },
+    {
+      "id": "active-3",
+      "leaf_id": "active",
+      "observed_at": "2024-04-18T06:00:00+00:00",
+      "original": "4.75",
+      "length_in": 4.75,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-active-3"
+    },
+    {
+      "id": "active-4",
+      "leaf_id": "active",
+      "observed_at": "2024-04-19T00:00:00+00:00",
+      "original": "5.125",
+      "length_in": 5.125,
+      "unit": "in",
+      "precision": "exact",
+      "quality": "observed",
+      "request_id": "request-active-4"
+    }
+  ],
+  "care_events": [
+    {
+      "id": "event-one",
+      "plant_id": "fern-01",
+      "leaf_id": "active",
+      "category": "repot",
+      "starts_at": "2024-04-10T18:00:00+00:00",
+      "ends_at": "2024-04-12T18:00:00+00:00",
+      "precision": "date only",
+      "notes": "Synthetic test event"
+    }
+  ]
+}

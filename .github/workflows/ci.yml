@@ -1,0 +1,46 @@
+name: LeafLab checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: leaflab_admin
+          POSTGRES_PASSWORD: ci-isolated-admin-password
+          POSTGRES_DB: leaflab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U leaflab_admin -d leaflab"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      APP_ENV: test
+      LEAFLAB_TEST_AUTH: "1"
+      MIGRATION_DATABASE_URL: postgresql://leaflab_admin:ci-isolated-admin-password@127.0.0.1:5432/leaflab
+      LEAFLAB_RUNTIME_PASSWORD: ci-isolated-runtime-password
+      DATABASE_URL: postgresql://leaflab_runtime:ci-isolated-runtime-password@127.0.0.1:5432/leaflab
+      LEAFLAB_TEST_DATABASE_URL: postgresql://leaflab_runtime:ci-isolated-runtime-password@127.0.0.1:5432/leaflab
+      LEAFLAB_ALLOWED_USER_IDS: 213be940-e02a-4cad-89ab-8e34a25321b3,213be940-e02a-4cad-89ab-8e34a25321b4
+      LEAFLAB_TEST_APP_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: ruff check . && ruff format --check .
+      - run: alembic upgrade head && alembic upgrade head && python -m scripts.provision_runtime
+      - run: python -m scripts.verify_deployment
+      - run: playwright install --with-deps chromium webkit
+      - run: |
+          shiny run --host 127.0.0.1 --port 8000 app.py > /tmp/leaflab-ci.log 2>&1 &
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 "$LEAFLAB_TEST_APP_URL" -o /dev/null
+          pytest --browser chromium --browser webkit
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

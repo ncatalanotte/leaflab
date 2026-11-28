@@ -1,0 +1,942 @@
+import csv
+import hashlib
+import io
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import text
+
+from .db import insert, one, rows, transaction
+from .domain import DomainError, inches, local_time
+from .model import Reference, forecast
+
+TABLES = (
+    "profiles",
+    "plants",
+    "leaves",
+    "measurements",
+    "care_events",
+    "model_runs",
+    "forecasts",
+    "forecast_points",
+    "forecast_scores",
+)
+DAY = timedelta(days=1)
+VERSION = "historical_blend_v1"
+
+
+def json_data(value):
+    return json.dumps(value, default=str, allow_nan=False)
+
+
+class Service:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def _records(self, conn, owner, table, condition="", **params):
+        if table not in TABLES:
+            raise ValueError("Unknown table")
+        return rows(
+            conn,
+            f"SELECT * FROM leaflab.{table} WHERE owner_id=:owner {condition}",
+            owner=owner.id,
+            **params,
+        )
+
+    def list_plants(self, owner):
+        with transaction(self.engine, owner) as conn:
+            return self._records(
+                conn, owner, "plants", "ORDER BY archived,nickname,created_at"
+            )
+
+    def create_plant(self, owner, *, species, nickname, **fields):
+        if not species.strip() or not nickname.strip():
+            raise DomainError("Enter both scientific name and nickname")
+        with transaction(self.engine, owner) as conn:
+            known = one(
+                conn,
+                "SELECT id FROM leaflab.species WHERE lower(scientific_name)=lower(:name)",
+                name=species.strip(),
+            )
+            return insert(
+                conn,
+                "plants",
+                owner_id=owner.id,
+                species=species.strip(),
+                species_id=known["id"] if known else None,
+                nickname=nickname.strip(),
+                **fields,
+            )
+
+    def archive_plant(self, owner, plant, archived=True):
+        with transaction(self.engine, owner) as conn:
+            conn.execute(
+                text(
+                    "UPDATE leaflab.plants SET archived=:archived WHERE owner_id=:o AND id=:p"
+                ),
+                dict(o=owner.id, p=plant, archived=archived),
+            )
+
+    def leaves(self, owner, plant):
+        with transaction(self.engine, owner) as conn:
+            return self._records(
+                conn, owner, "leaves", "AND plant_id=:p ORDER BY number DESC", p=plant
+            )
+
+    def start_leaf(
+        self,
+        owner,
+        plant,
+        *,
+        emergence=None,
+        initial=None,
+        precision="exact",
+        status="expanding",
+        override=False,
+        request_id=None,
+        **fields,
+    ):
+        with transaction(self.engine, owner) as conn:
+            parent = one(
+                conn,
+                """SELECT * FROM leaflab.plants
+                WHERE owner_id=:o AND id=:p AND NOT archived FOR UPDATE""",
+                o=owner.id,
+                p=plant,
+            )
+            if not parent:
+                raise DomainError("Select an unarchived plant")
+            if request_id:
+                existing = self._records(
+                    conn, owner, "leaves", "AND id=:id", id=request_id
+                )
+                if existing:
+                    return existing[0]
+            leaves = self._records(conn, owner, "leaves", "AND plant_id=:p", p=plant)
+            if (
+                not override
+                and status in {"pre_emergence", "expanding"}
+                and any(
+                    leaf["status"] in {"pre_emergence", "expanding"} for leaf in leaves
+                )
+            ):
+                raise DomainError(
+                    "Confirm simultaneous growth to start another active leaf"
+                )
+            ids = {"id": request_id} if request_id else {}
+            leaf = insert(
+                conn,
+                "leaves",
+                owner_id=owner.id,
+                plant_id=plant,
+                status=status,
+                number=max((item["number"] for item in leaves), default=0) + 1,
+                emergence=emergence,
+                precision=precision,
+                medium=parent["medium"],
+                **ids,
+                **fields,
+            )
+            if initial:
+                if status == "pre_emergence":
+                    raise DomainError(
+                        "Choose expanding to log an emergence measurement"
+                    )
+                if not emergence or emergence > datetime.now(UTC):
+                    raise DomainError(
+                        "Enter a valid emergence time for the initial length"
+                    )
+                insert(
+                    conn,
+                    "measurements",
+                    owner_id=owner.id,
+                    leaf_id=leaf["id"],
+                    observed_at=emergence,
+                    length_in=inches(initial),
+                    original=initial,
+                    unit="in",
+                    precision=precision,
+                    quality=precision,
+                    request_id=leaf["id"],
+                )
+            return leaf
+
+    def _lock(self, conn, owner, leaf):
+        record = one(
+            conn,
+            "SELECT * FROM leaflab.leaves WHERE owner_id=:o AND id=:l FOR UPDATE",
+            o=owner.id,
+            l=leaf,
+        )
+        if not record:
+            raise DomainError("Select a leaf")
+        return record
+
+    def _active(self, conn, owner, leaf):
+        return self._records(
+            conn,
+            owner,
+            "measurements",
+            "AND leaf_id=:l AND current AND NOT voided ORDER BY observed_at",
+            l=leaf,
+        )
+
+    def get_active_measurements(self, owner, leaf):
+        with transaction(self.engine, owner) as conn:
+            return self._active(conn, owner, leaf)
+
+    def save_measurement(
+        self,
+        owner,
+        leaf,
+        *,
+        observed_at,
+        original,
+        unit,
+        request_id,
+        precision="exact",
+        quality="observed",
+        blade_state=None,
+        notes=None,
+        replace=False,
+        confirm=False,
+        revision=None,
+        void=False,
+    ):
+        length = inches(original, unit)
+        if not observed_at.tzinfo or observed_at > datetime.now(UTC):
+            raise DomainError("Measurements require a timestamp at or before now")
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            duplicate = self._records(
+                conn, owner, "measurements", "AND request_id=:r", r=request_id
+            )
+            if duplicate:
+                if duplicate[0]["leaf_id"] != UUID(str(leaf)):
+                    raise DomainError("This request belongs to another leaf")
+                return duplicate[0]
+            if item["emergence"] and observed_at < item["emergence"]:
+                raise DomainError(
+                    "Correct emergence before saving an earlier observation"
+                )
+            existing = self._active(conn, owner, leaf)
+            prior = next(
+                (row for row in reversed(existing) if row["observed_at"] < observed_at),
+                None,
+            )
+            if (
+                not confirm
+                and not void
+                and (length > 100 or (prior and length < prior["length_in"]))
+            ):
+                raise DomainError("Confirm the unusual length or decrease to save")
+            matched = next(
+                (row for row in existing if row["observed_at"] == observed_at), None
+            )
+            superseded = (
+                next((row for row in existing if str(row["id"]) == str(revision)), None)
+                if revision
+                else matched
+            )
+            if revision and not superseded:
+                raise DomainError("This observation is no longer current")
+            if matched and (not replace or matched != superseded):
+                raise DomainError(
+                    "An observation already exists at this time. Select replacement."
+                )
+            if superseded:
+                conn.execute(
+                    text(
+                        "UPDATE leaflab.measurements SET current=false WHERE owner_id=:o AND id=:i"
+                    ),
+                    dict(o=owner.id, i=superseded["id"]),
+                )
+            return insert(
+                conn,
+                "measurements",
+                owner_id=owner.id,
+                leaf_id=leaf,
+                observed_at=observed_at,
+                length_in=length,
+                original=original,
+                unit=unit,
+                precision=precision,
+                quality=quality,
+                blade_state=blade_state,
+                notes=notes,
+                request_id=request_id,
+                supersedes=superseded["id"] if superseded else None,
+                voided=void,
+            )
+
+    def correct_measurement(self, owner, leaf, **values):
+        return self.save_measurement(owner, leaf, replace=True, **values)
+
+    def correct_emergence(self, owner, leaf, emergence, precision):
+        with transaction(self.engine, owner) as conn:
+            self._lock(conn, owner, leaf)
+            actual = self._active(conn, owner, leaf)
+            if emergence and actual and emergence > actual[0]["observed_at"]:
+                raise DomainError("Emergence cannot follow the first observation")
+            if emergence and emergence > datetime.now(UTC):
+                raise DomainError("Emergence cannot be in the future")
+            return one(
+                conn,
+                """UPDATE leaflab.leaves SET emergence=:e, precision=:p
+                WHERE owner_id=:o AND id=:l RETURNING *""",
+                e=emergence,
+                p=precision,
+                o=owner.id,
+                l=leaf,
+            )
+
+    def complete_leaf(
+        self,
+        owner,
+        leaf,
+        *,
+        status,
+        final=None,
+        width=None,
+        at=None,
+        stressed=False,
+        eligible=True,
+        reason=None,
+        notes=None,
+    ):
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            if at and at > datetime.now(UTC):
+                raise DomainError("Lifecycle events cannot be in the future")
+            if status == "length_stable" and not final and not item["final"]:
+                raise DomainError("Confirm the final blade length")
+            if status == "hardened" and not item["stable_at"]:
+                raise DomainError("Confirm length stability before recording hardening")
+            if stressed and eligible and not reason:
+                raise DomainError(
+                    "Explain why the stressed cycle is eligible for reference use"
+                )
+            stable = (
+                (at or datetime.now(UTC))
+                if status == "length_stable"
+                else item["stable_at"]
+            )
+            hard = (
+                (at or datetime.now(UTC))
+                if status == "hardened"
+                else item["hardened_at"]
+            )
+            if stable and hard and hard < stable:
+                raise DomainError("Hardening cannot precede length stability")
+            return one(
+                conn,
+                """UPDATE leaflab.leaves SET status=:status, final=COALESCE(:final,final),
+                width=COALESCE(:width,width), stable_at=:stable, hardened_at=:hard,
+                stressed=:stressed, reference_eligible=:eligible, eligibility_reason=:reason,
+                notes=COALESCE(:notes,notes),final_quality=CASE WHEN :confirmed THEN 'observed' ELSE final_quality END
+                WHERE owner_id=:o AND id=:l RETURNING *""",
+                status=status,
+                final=inches(final) if final else None,
+                width=inches(width) if width else None,
+                stable=stable,
+                hard=hard,
+                stressed=stressed,
+                eligible=eligible,
+                reason=reason,
+                notes=notes,
+                confirmed=bool(final),
+                o=owner.id,
+                l=leaf,
+            )
+
+    def log_care_event(
+        self,
+        owner,
+        plant,
+        *,
+        leaf=None,
+        category,
+        starts_at,
+        ends_at=None,
+        precision="exact",
+        severity=None,
+        notes=None,
+        attributes=None,
+    ):
+        if ends_at and ends_at < starts_at:
+            raise DomainError("Event end must follow its start")
+        with transaction(self.engine, owner) as conn:
+            return insert(
+                conn,
+                "care_events",
+                owner_id=owner.id,
+                plant_id=plant,
+                leaf_id=leaf,
+                category=category,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                precision=precision,
+                severity=severity,
+                notes=notes,
+                attributes=json_data(attributes or {}),
+            )
+
+    def settings(self, owner, timezone, preferred_time, preferred_unit="in"):
+        ZoneInfo(timezone)
+        if preferred_unit not in {"in", "cm"}:
+            raise DomainError("Choose inches or centimeters")
+        with transaction(self.engine, owner) as conn:
+            return one(
+                conn,
+                """INSERT INTO leaflab.profiles(owner_id,timezone,preferred_time,preferred_unit)
+                VALUES (:o,:z,CAST(:t AS time),:u) ON CONFLICT(owner_id) DO UPDATE SET
+                timezone=EXCLUDED.timezone,preferred_time=EXCLUDED.preferred_time,
+                preferred_unit=EXCLUDED.preferred_unit RETURNING *""",
+                o=owner.id,
+                z=timezone,
+                t=preferred_time,
+                u=preferred_unit,
+            )
+
+    def profile(self, owner):
+        with transaction(self.engine, owner) as conn:
+            profiles = self._records(conn, owner, "profiles")
+            return profiles[0] if profiles else {}
+
+    def _reference(self, conn, owner, leaf):
+        candidates = rows(
+            conn,
+            """SELECT r.*, p.species, p.nickname AS specimen FROM leaflab.leaves r
+            JOIN leaflab.plants p ON (p.owner_id,p.id)=(r.owner_id,r.plant_id)
+            JOIN leaflab.plants active ON active.owner_id=:o AND active.id=:p
+            WHERE r.owner_id=:o AND r.id<>:l AND lower(p.species)=lower(active.species)
+            AND r.reference_eligible AND (NOT r.stressed OR r.eligibility_reason IS NOT NULL)
+            AND r.status IN ('length_stable','hardened') AND r.emergence IS NOT NULL
+            AND r.final IS NOT NULL ORDER BY (r.plant_id=:p) DESC,r.stable_at DESC NULLS LAST,r.number DESC""",
+            o=owner.id,
+            l=leaf["id"],
+            p=leaf["plant_id"],
+        )
+        for candidate in candidates:
+            actual = self._active(conn, owner, candidate["id"])
+            if len(actual) < 3 or actual[0]["observed_at"] != candidate["emergence"]:
+                continue
+            all_anchors = actual
+            if candidate["stable_at"]:
+                actual = [
+                    item
+                    for item in actual
+                    if item["observed_at"] <= candidate["stable_at"]
+                ]
+            if len(actual) < 3:
+                continue
+            start = candidate["emergence"]
+            days = [(item["observed_at"] - start) / DAY for item in actual]
+            lengths = [float(item["length_in"]) for item in actual]
+            final = float(candidate["final"])
+            if final <= lengths[0] or max(lengths) > final:
+                continue
+            if (
+                final > lengths[-1]
+                and candidate["stable_at"]
+                and candidate["stable_at"] > actual[-1]["observed_at"]
+            ):
+                days.append((candidate["stable_at"] - start) / DAY)
+                lengths.append(final)
+            if lengths[-1] != final:
+                continue
+            while len(days) > 2 and lengths[-2] == final:
+                days.pop()
+                lengths.pop()
+            return candidate, Reference(tuple(days), tuple(lengths)), all_anchors
+        return None, None, []
+
+    def run_forecast(self, owner, leaf, zone, preferred="21:30", target=None):
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            actual = self._active(conn, owner, leaf)
+            if not actual or item["status"] in {"aborted", "hardened", "pre_emergence"}:
+                return None
+            latest = actual[-1]["observed_at"]
+            now = datetime.now(UTC)
+            if target is None:
+                local_date = (max(now, latest).astimezone(ZoneInfo(zone)) + DAY).date()
+                target = local_time(f"{local_date}T{preferred}", zone, 1)
+            if target <= max(latest, now) or target > now + 365 * DAY:
+                raise DomainError("Choose a future target within one year")
+            origin = item["emergence"] or actual[0]["observed_at"]
+            initial = (
+                float(actual[0]["length_in"])
+                if actual[0]["observed_at"] == item["emergence"]
+                else None
+            )
+            days = [(row["observed_at"] - origin) / DAY for row in actual]
+            lengths = [float(row["length_in"]) for row in actual]
+            reference, ref, anchors = self._reference(conn, owner, item)
+            square = bool(
+                reference
+                and reference["species"].casefold() == "anthurium warocqueanum"
+            )
+            snapshot = dict(
+                actual=actual,
+                reference=reference,
+                anchors=anchors,
+                origin=origin,
+                emergence=item["emergence"],
+                target=target,
+                status=item["status"],
+                final=item["final"],
+                square=square,
+                reference_days=ref.days if ref else [],
+                reference_lengths=ref.lengths if ref else [],
+            )
+            serialized = json_data(snapshot)
+            code_version = hashlib.sha256(open_model()).hexdigest()[:16]
+            key = hashlib.sha256(
+                (VERSION + code_version + serialized).encode()
+            ).hexdigest()
+            old = self._records(
+                conn,
+                owner,
+                "model_runs",
+                "AND leaf_id=:l AND input_key=:k",
+                l=leaf,
+                k=key,
+            )
+            if old:
+                forecasts = self._records(
+                    conn,
+                    owner,
+                    "forecasts",
+                    "AND run_id=:r AND kind='official'",
+                    r=old[0]["id"],
+                )
+                return forecasts[0] if forecasts else None
+            confirmed = (
+                max(lengths[-1], float(item["final"] or lengths[-1]))
+                if item["status"] == "length_stable"
+                else None
+            )
+            values = forecast(
+                days, lengths, (target - origin) / DAY, initial, ref, square, confirmed
+            )
+            points = values.pop("points")
+            run = insert(
+                conn,
+                "model_runs",
+                owner_id=owner.id,
+                leaf_id=leaf,
+                version=VERSION,
+                code_version=code_version,
+                issued_at=datetime.now(UTC),
+                snapshot=serialized,
+                diagnostics=json_data(values),
+                input_key=key,
+                reference_id=reference["id"] if reference else None,
+            )
+            record = self._store_forecast(
+                conn, owner, run, latest, origin, target, points, "official", values
+            )
+            if (
+                ref
+                and initial
+                and not self._records(
+                    conn,
+                    owner,
+                    "forecasts",
+                    "AND leaf_id=:l AND kind LIKE 'baseline_%%'",
+                    l=leaf,
+                )
+            ):
+                for label, endpoint in (
+                    ("constant", values["baseline"]),
+                    ("square", values["allometry"]),
+                ):
+                    if endpoint is None:
+                        continue
+                    times = sorted({*ref.days, *range(36), ref.duration})
+                    baseline_points = [
+                        (day, float(initial + (endpoint - initial) * ref.progress(day)))
+                        for day in times
+                    ]
+                    if any(length <= 0 for _, length in baseline_points):
+                        continue
+                    self._store_forecast(
+                        conn,
+                        owner,
+                        run,
+                        latest,
+                        origin,
+                        None,
+                        baseline_points,
+                        f"baseline_{label}",
+                        dict(
+                            endpoint=endpoint,
+                            plateau=ref.duration,
+                            confidence="experimental",
+                        ),
+                    )
+            return record
+
+    def _store_forecast(
+        self, conn, owner, run, cutoff, origin, target, points, kind, values
+    ):
+        keys = (
+            "endpoint",
+            "next_length",
+            "plateau",
+            "lower_bound",
+            "upper_bound",
+            "confidence",
+        )
+        record = insert(
+            conn,
+            "forecasts",
+            owner_id=owner.id,
+            run_id=run["id"],
+            leaf_id=run["leaf_id"],
+            kind=kind,
+            issued_at=run["issued_at"],
+            cutoff=cutoff,
+            target=target,
+            status="issued",
+            **{key: values.get(key) for key in keys},
+        )
+        conn.execute(
+            text("""INSERT INTO leaflab.forecast_points
+            (owner_id,forecast_id,day,target,length_in,kind) VALUES (:o,:f,:d,:t,:v,:k)"""),
+            [
+                dict(
+                    o=owner.id,
+                    f=record["id"],
+                    d=day,
+                    t=origin + day * DAY,
+                    v=length,
+                    k=kind,
+                )
+                for day, length in points
+            ],
+        )
+        return record
+
+    def score_forecasts(self, owner, leaf):
+        from .scoring import aligned_prediction, matching_outcome
+
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            actual = self._active(conn, owner, leaf)
+            history = self._records(
+                conn,
+                owner,
+                "forecasts",
+                "AND leaf_id=:l AND kind='official' AND status='issued'",
+                l=leaf,
+            )
+            previous = self._records(
+                conn,
+                owner,
+                "forecast_scores",
+                "AND leaf_id=:l ORDER BY created_at DESC",
+                l=leaf,
+            )
+            for record in history:
+                if record["target"] and record["next_length"]:
+                    outcome = matching_outcome(record, actual)
+                    if outcome:
+                        points = self._records(
+                            conn,
+                            owner,
+                            "forecast_points",
+                            "AND forecast_id=:f ORDER BY target",
+                            f=record["id"],
+                        )
+                        gap = abs((record["target"] - outcome["observed_at"]) / DAY)
+                        aligned = (
+                            aligned_prediction(points, outcome["observed_at"])
+                            if gap
+                            else None
+                        )
+                        if gap <= 1 / 24 or aligned is not None:
+                            self._score(
+                                conn,
+                                owner,
+                                record,
+                                previous,
+                                outcome["id"],
+                                record["target"],
+                                outcome["observed_at"],
+                                record["next_length"],
+                                aligned,
+                                outcome["length_in"],
+                            )
+                if (
+                    item["stable_at"]
+                    and item["final"]
+                    and record["endpoint"]
+                    and record["issued_at"] < item["stable_at"]
+                ):
+                    self._score(
+                        conn,
+                        owner,
+                        record,
+                        previous,
+                        None,
+                        None,
+                        item["stable_at"],
+                        record["endpoint"],
+                        None,
+                        item["final"],
+                    )
+
+    def _score(
+        self,
+        conn,
+        owner,
+        record,
+        previous,
+        measurement,
+        target,
+        at,
+        predicted,
+        aligned,
+        actual,
+    ):
+        old = next(
+            (
+                row
+                for row in previous
+                if row["forecast_id"] == record["id"] and row["target"] == target
+            ),
+            None,
+        )
+        if old and (old["measurement_id"], old["actual_at"], old["actual"]) == (
+            measurement,
+            at,
+            actual,
+        ):
+            return
+        insert(
+            conn,
+            "forecast_scores",
+            owner_id=owner.id,
+            forecast_id=record["id"],
+            leaf_id=record["leaf_id"],
+            measurement_id=measurement,
+            target=target,
+            actual_at=at,
+            prediction=predicted,
+            aligned=aligned,
+            actual=actual,
+            supersedes=old["id"] if old else None,
+            version="aligned_v1",
+        )
+
+    def get_forecast_history(self, owner, leaf):
+        with transaction(self.engine, owner) as conn:
+            return self._records(
+                conn,
+                owner,
+                "forecasts",
+                "AND leaf_id=:l ORDER BY issued_at DESC,cutoff DESC",
+                l=leaf,
+            )
+
+    def get_dashboard(self, owner, leaf, archived_forecast=None):
+        with transaction(self.engine, owner) as conn:
+            leaf_rows = self._records(conn, owner, "leaves", "AND id=:l", l=leaf)
+            if not leaf_rows:
+                raise DomainError("Select a leaf")
+            actual = self._active(conn, owner, leaf)
+            history = self._records(
+                conn,
+                owner,
+                "forecasts",
+                "AND leaf_id=:l ORDER BY issued_at DESC,cutoff DESC",
+                l=leaf,
+            )
+            revision_ids = [str(row["id"]) for row in actual]
+            runs = {
+                row["id"]: row
+                for row in self._records(
+                    conn, owner, "model_runs", "AND leaf_id=:l", l=leaf
+                )
+            }
+            current = next(
+                (
+                    row
+                    for row in history
+                    if row["kind"] == "official"
+                    and [
+                        entry["id"]
+                        for entry in runs[row["run_id"]]["snapshot"].get("actual", [])
+                    ]
+                    == revision_ids
+                ),
+                None,
+            )
+            if (
+                current
+                and runs[current["run_id"]]["snapshot"].get("status")
+                != leaf_rows[0]["status"]
+            ):
+                current = None
+            if current:
+                snapshot = runs[current["run_id"]]["snapshot"]
+                origin = leaf_rows[0]["emergence"] or (
+                    actual[0]["observed_at"] if actual else None
+                )
+                if (
+                    snapshot.get("origin")
+                    and datetime.fromisoformat(snapshot["origin"]) != origin
+                    or "final" in snapshot
+                    and snapshot["final"]
+                    != (
+                        str(leaf_rows[0]["final"])
+                        if leaf_rows[0]["final"] is not None
+                        else None
+                    )
+                ):
+                    current = None
+            leaf_record = leaf_rows[0]
+            archive_snapshot = None
+            if archived_forecast:
+                current = next(
+                    (
+                        row
+                        for row in history
+                        if str(row["id"]) == archived_forecast
+                        and row["kind"] == "official"
+                    ),
+                    None,
+                )
+                if current:
+                    archive_snapshot = runs[current["run_id"]]["snapshot"]
+                    actual = decode_measurements(archive_snapshot.get("actual", []))
+                    if "emergence" in archive_snapshot:
+                        saved = archive_snapshot["emergence"]
+                        leaf_record = {
+                            **leaf_record,
+                            "emergence": datetime.fromisoformat(saved)
+                            if saved
+                            else None,
+                        }
+            ids = [row["id"] for row in history if row["kind"].startswith("baseline")]
+            if current:
+                ids.append(current["id"])
+            points = self._records(
+                conn,
+                owner,
+                "forecast_points",
+                "AND forecast_id=ANY(:ids) ORDER BY day",
+                ids=ids,
+            )
+            reference, _ref, anchors = self._reference(conn, owner, leaf_rows[0])
+            if archive_snapshot and "reference" in archive_snapshot:
+                saved = archive_snapshot["reference"]
+                reference = (
+                    {
+                        **saved,
+                        "emergence": datetime.fromisoformat(saved["emergence"]),
+                        "final": Decimal(saved["final"]),
+                    }
+                    if saved
+                    else None
+                )
+                anchors = decode_measurements(archive_snapshot.get("anchors", []))
+            care = self._records(
+                conn,
+                owner,
+                "care_events",
+                "AND plant_id=:p ORDER BY starts_at DESC",
+                p=leaf_rows[0]["plant_id"],
+            )
+            scores = self._records(
+                conn,
+                owner,
+                "forecast_scores",
+                "AND leaf_id=:l ORDER BY actual_at",
+                l=leaf,
+            )
+            history_by_id = {row["id"]: row for row in history}
+            for score in scores:
+                record = history_by_id[score["forecast_id"]]
+                score["issued_at"] = record["issued_at"]
+                if score["target"] is None and leaf_rows[0]["emergence"]:
+                    start = leaf_rows[0]["emergence"]
+                    duration = (score["actual_at"] - start) / DAY
+                    if duration > 0:
+                        fraction = ((record["cutoff"] - start) / DAY) / duration
+                        score["stage"] = (
+                            "early"
+                            if fraction < 1 / 3
+                            else "mid"
+                            if fraction < 2 / 3
+                            else "late"
+                        )
+                        score["days_before_plateau"] = (
+                            score["actual_at"] - record["issued_at"]
+                        ) / DAY
+            return dict(
+                leaf=leaf_record,
+                actual=actual,
+                history=history,
+                current=current,
+                points=points,
+                reference=reference,
+                anchors=anchors,
+                care=care,
+                scores=scores,
+                run=runs[current["run_id"]] if current else None,
+            )
+
+    def export_owner_data(self, owner):
+        with transaction(self.engine, owner, snapshot=True) as conn:
+            return {
+                "schema_version": 1,
+                **{
+                    table: self._records(conn, owner, table, "ORDER BY id")
+                    for table in TABLES
+                },
+            }
+
+
+def decode_measurements(entries):
+    return [
+        {
+            **row,
+            "observed_at": datetime.fromisoformat(row["observed_at"]),
+            "length_in": Decimal(str(row["length_in"])),
+        }
+        for row in entries
+    ]
+
+
+def open_model():
+    from pathlib import Path
+
+    return Path(__file__).with_name("model.py").read_bytes()
+
+
+def export_csv(records):
+    if not records:
+        return ""
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, records[0].keys())
+    writer.writeheader()
+    for record in records:
+        writer.writerow(
+            {
+                key: "'" + value
+                if isinstance(value, str)
+                and (
+                    value.startswith(("\t", "\r", "\n"))
+                    or value.lstrip().startswith(("=", "+", "-", "@"))
+                )
+                else value
+                for key, value in record.items()
+            }
+        )
+    return stream.getvalue()

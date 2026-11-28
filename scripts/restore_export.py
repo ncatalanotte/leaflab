@@ -1,0 +1,82 @@
+"""Restore an exact owner JSON export into a migrated database without overwriting rows."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+from uuid import UUID
+
+from dotenv import load_dotenv
+from sqlalchemy import text
+
+from leaflab.auth import Owner
+from leaflab.db import engine_for, insert, transaction
+from leaflab.service import TABLES, json_data
+
+
+def restore_export(engine, owner, exported):
+    if exported.get("schema_version") != 1 or set(exported) != {
+        *TABLES,
+        "schema_version",
+    }:
+        raise ValueError("Expected a complete schema version 1 export")
+    with transaction(engine, owner) as conn:
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:o))"), {"o": str(owner.id)}
+        )
+        for table in TABLES:
+            columns = set(
+                conn.execute(text(f"SELECT * FROM leaflab.{table} LIMIT 0")).keys()
+            )
+            if conn.execute(
+                text(f"SELECT count(*) FROM leaflab.{table} WHERE owner_id=:o"),
+                {"o": owner.id},
+            ).scalar_one():
+                raise ValueError("Restore requires an empty destination owner")
+            records = exported[table]
+            if table in {"measurements", "forecast_scores"}:
+                records = sorted(
+                    records,
+                    key=lambda row: (row["created_at"], bool(row["supersedes"])),
+                )
+            for record in records:
+                if set(record) != columns or UUID(str(record["owner_id"])) != owner.id:
+                    raise ValueError(
+                        "Backup fields or owner do not match the restore destination"
+                    )
+                insert(
+                    conn,
+                    table,
+                    **{
+                        field: json_data(value)
+                        if field in {"snapshot", "diagnostics", "attributes"}
+                        else value
+                        for field, value in record.items()
+                    },
+                )
+    return {table: len(exported[table]) for table in TABLES}
+
+
+def main():
+    load_dotenv()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--owner", type=UUID, required=True)
+    args = parser.parse_args()
+    if args.owner not in {
+        UUID(item.strip()) for item in os.environ["LEAFLAB_ALLOWED_USER_IDS"].split(",")
+    }:
+        raise SystemExit("Owner must be allowlisted")
+    try:
+        result = restore_export(
+            engine_for(os.environ["DATABASE_URL"]),
+            Owner(args.owner),
+            json.loads(args.file.read_text()),
+        )
+    except Exception as error:
+        raise SystemExit(f"Restore rolled back ({type(error).__name__}).") from None
+    print("Restored", result)
+
+
+if __name__ == "__main__":
+    main()

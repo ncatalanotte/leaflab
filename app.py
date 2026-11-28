@@ -1,0 +1,1431 @@
+import json
+from datetime import date as calendar_date
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfoNotFoundError
+
+import plotly
+from htmltools import HTMLDependency
+from shiny import App, reactive, render, ui
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException
+
+from leaflab.auth import AuthError, Identity
+from leaflab.config import Config
+from leaflab.db import engine_for
+from leaflab.domain import DomainError, local_time
+from leaflab.model import curve, metrics
+from leaflab.presentation import (
+    comparison_curves,
+    date,
+    datetime_field,
+    elapsed,
+    fmt,
+    interpolate,
+    local_now,
+    plot,
+    table,
+)
+from leaflab.scoring import assessment
+from leaflab.service import DAY, TABLES, Service, export_csv, json_data
+
+config = Config.load()
+service = Service(engine_for(config.database))
+app_ui = ui.page_fluid(
+    HTMLDependency(
+        "leaflab-plotly",
+        plotly.__version__,
+        source={"package": "plotly", "subdir": "package_data"},
+        script={"src": "plotly.min.js"},
+    ),
+    ui.tags.link(rel="stylesheet", href="styles.css"),
+    ui.tags.script(src="time-input.js", defer=True),
+    ui.tags.script(src="charts.js", defer=True),
+    ui.tags.meta(name="viewport", content="width=device-width, initial-scale=1"),
+    ui.tags.header(
+        ui.div(
+            ui.span(class_="brand-icon", aria_hidden="true"),
+            ui.span("LeafLab"),
+            class_="brand",
+        ),
+        ui.span("Anthurium growth journal", class_="tagline"),
+    ),
+    ui.tags.main(
+        ui.output_ui("shell"), ui.output_text("notice", inline=True), class_="workspace"
+    ),
+    title="LeafLab",
+)
+
+
+def server(input, output, session):
+    identity = Identity(config)
+    signed_in = reactive.value(False)
+    revision = reactive.value(0)
+    request = reactive.value(uuid4())
+    request_payload = reactive.value(None)
+    plant_choice = reactive.value("")
+    leaf_choice = reactive.value("")
+
+    session.on_ended(identity.close)
+
+    def invalidate():
+        revision.set(revision.get() + 1)
+
+    def action(function, success):
+        try:
+            function(identity.owner())
+        except AuthError:
+            signed_in.set(False)
+            set_notice("Sign in to continue")
+        except (ValueError, KeyError, ZoneInfoNotFoundError) as error:
+            set_notice(
+                str(error)
+                if isinstance(error, DomainError)
+                else "Check the form values and retry."
+            )
+        except SQLAlchemyError:
+            set_notice(
+                "Database unavailable or the record could not be saved. Your draft is still here. Retry."
+            )
+        else:
+            set_notice(success)
+            invalidate()
+
+    @render.text
+    def notice():
+        return message.get()
+
+    message = reactive.value("")
+
+    # All operation feedback shares this value, including login and save outcomes.
+    set_notice = message.set
+
+    @reactive.calc
+    def profile():
+        revision.get()
+        return service.profile(identity.owner())
+
+    def zone():
+        return profile().get("timezone", config.timezone)
+
+    @reactive.calc
+    def plants():
+        revision.get()
+        return service.list_plants(identity.owner())
+
+    @reactive.calc
+    def selected_plant():
+        options = plants()
+        selected = plant_choice.get()
+        return next(
+            (str(row["id"]) for row in options if str(row["id"]) == selected),
+            str(options[0]["id"]) if options else "",
+        )
+
+    @reactive.calc
+    def leaves():
+        return (
+            service.leaves(identity.owner(), selected_plant())
+            if selected_plant()
+            else []
+        )
+
+    @reactive.calc
+    def selected_leaf():
+        options = leaves()
+        selected = leaf_choice.get()
+        default = next(
+            (row for row in options if row["status"] == "expanding"),
+            options[0] if options else None,
+        )
+        return next(
+            (str(row["id"]) for row in options if str(row["id"]) == selected),
+            str(default["id"]) if default else "",
+        )
+
+    @reactive.effect
+    @reactive.event(input.plant_select)
+    def choose_plant():
+        value = input.plant_select()
+        if value and value != plant_choice.get():
+            plant_choice.set(value)
+            leaf_choice.set("")
+
+    @reactive.effect
+    @reactive.event(input.leaf_select)
+    def choose_leaf():
+        if input.leaf_select() and any(
+            str(row["id"]) == input.leaf_select() for row in leaves()
+        ):
+            leaf_choice.set(input.leaf_select())
+
+    @reactive.calc
+    def dashboard_data():
+        revision.get()
+        leaf = selected_leaf()
+        archive = input.archive_forecast() if "archive_forecast" in input else ""
+        return service.get_dashboard(identity.owner(), leaf, archive) if leaf else None
+
+    def rerun(owner, override=None):
+        leaf = selected_leaf()
+        preferred = profile().get("preferred_time", "21:30")
+        result = service.run_forecast(
+            owner, leaf, zone(), str(preferred), target=override
+        )
+        service.score_forecasts(owner, leaf)
+        return result
+
+    @reactive.effect
+    @reactive.event(input.login)
+    def sign_in():
+        scope = session.http_conn.scope
+        peer = (scope.get("client") or ("",))[0]
+        try:
+            identity.login(input.email().strip(), input.password(), peer)
+        except AuthError:
+            set_notice("Sign-in failed")
+        else:
+            signed_in.set(True)
+            set_notice("")
+        finally:
+            ui.update_text("password", value="")
+
+    @reactive.effect
+    @reactive.event(input.logout)
+    def sign_out():
+        identity.logout()
+        signed_in.set(False)
+        plant_choice.set("")
+        leaf_choice.set("")
+        request.set(uuid4())
+        invalidate()
+        set_notice("Signed out")
+
+    @render.ui
+    def shell():
+        if not signed_in():
+            return ui.div(
+                ui.div("PRIVATE COLLECTION", class_="eyebrow"),
+                ui.h1("Your growing records"),
+                ui.p("Sign in to track leaf expansion and review your forecasts."),
+                ui.input_text("email", "Email", placeholder="you@example.com"),
+                ui.input_password("password", "Password"),
+                ui.input_action_button("login", "Sign in", class_="primary"),
+                class_="login-panel panel",
+            )
+        return ui.TagList(
+            ui.div(
+                ui.div(
+                    ui.input_select("plant_select", "Plant", {}),
+                    ui.input_select("leaf_select", "Leaf", {}),
+                    class_="selectors",
+                ),
+                ui.input_action_button("logout", "Sign out"),
+                class_="selection-bar",
+            ),
+            ui.navset_tab(
+                ui.nav_panel(
+                    "Collection",
+                    ui.output_ui("collection"),
+                    ui.tags.details(
+                        ui.tags.summary("Add a plant"),
+                        ui.input_text("species", "Scientific name"),
+                        ui.input_text("nickname", "Nickname"),
+                        ui.input_text("common_name", "Common name"),
+                        ui.input_text("cultivar", "Cultivar"),
+                        ui.input_text("accession", "Accession ID"),
+                        ui.input_text("acquired", "Acquired date (YYYY-MM-DD)"),
+                        ui.input_text("plant_medium", "Current medium"),
+                        ui.input_action_button(
+                            "create_plant", "Add plant", class_="primary"
+                        ),
+                    ),
+                    ui.tags.details(
+                        ui.tags.summary("Start a leaf"),
+                        ui.p(
+                            "Day 0 is when the blade fully clears the cataphyll opening. "
+                            "Measure blade base to tip, excluding the petiole, without unrolling it."
+                        ),
+                        datetime_field("emergence_time", "Emergence date and time"),
+                        ui.input_select(
+                            "emergence_precision",
+                            "Time precision",
+                            ["exact", "approximate", "date only"],
+                        ),
+                        ui.input_select(
+                            "new_leaf_status",
+                            "Initial stage",
+                            ["expanding", "pre_emergence"],
+                        ),
+                        ui.input_text("initial", "Emergence length (in)"),
+                        ui.input_text_area("leaf_notes", "Context notes"),
+                        ui.input_checkbox(
+                            "simultaneous", "Allow another actively expanding leaf"
+                        ),
+                        ui.input_action_button(
+                            "start_leaf", "Start leaf", class_="primary"
+                        ),
+                    ),
+                    ui.input_action_button(
+                        "archive", "Archive or reactivate selected plant"
+                    ),
+                ),
+                ui.nav_panel(
+                    "Dashboard",
+                    ui.output_ui("dashboard"),
+                    ui.output_ui("archive_picker"),
+                    ui.output_ui("chart_controls"),
+                    ui.div(
+                        id="trajectory",
+                        class_="leaf-chart",
+                        aria_label="Leaf growth trajectory",
+                    ),
+                    ui.div(
+                        id="velocity",
+                        class_="leaf-chart",
+                        aria_label="Leaf growth velocity",
+                    ),
+                    ui.output_ui("details"),
+                    value="Dashboard",
+                ),
+                ui.nav_panel("Log", ui.output_ui("measurement")),
+                ui.nav_panel("History", ui.output_ui("history")),
+                ui.nav_panel(
+                    "Settings",
+                    ui.output_ui("settings_form"),
+                    ui.download_button("download_json", "Export full JSON"),
+                    ui.download_button("download_zip", "Export CSV tables"),
+                ),
+                id="navigation",
+                selected="Dashboard",
+            ),
+        )
+
+    @reactive.effect
+    def sync_selectors():
+        if not signed_in():
+            return
+        try:
+            identity.owner()
+            options = {
+                str(row["id"]): row["nickname"]
+                + (" (archived)" if row["archived"] else "")
+                for row in plants()
+            }
+            leaf_options = {
+                str(
+                    row["id"]
+                ): f"Leaf {row['number']} · {row['status'].replace('_', ' ')}"
+                for row in leaves()
+            }
+            ui.update_select("plant_select", choices=options, selected=selected_plant())
+            ui.update_select(
+                "leaf_select", choices=leaf_options, selected=selected_leaf()
+            )
+        except (SQLAlchemyError, AuthError):
+            set_notice("Collection unavailable. Check the connection or sign in again.")
+
+    @render.ui
+    def collection():
+        if not signed_in():
+            return None
+        cards = []
+        owner = identity.owner()
+        for plant in plants():
+            active = next(
+                (
+                    row
+                    for row in service.leaves(owner, plant["id"])
+                    if row["status"] == "expanding"
+                ),
+                None,
+            )
+            data = service.get_dashboard(owner, active["id"]) if active else None
+            latest = data["actual"][-1] if data and data["actual"] else None
+            current = data["current"] if data else None
+            cards.append(
+                ui.tags.article(
+                    ui.h3(plant["nickname"]),
+                    ui.p(ui.tags.em(plant["species"])),
+                    ui.p(f"Leaf {active['number']}" if active else "No active leaf"),
+                    ui.p(
+                        fmt(latest["length_in"], " in"),
+                        " · ",
+                        date(latest["observed_at"], zone()),
+                    )
+                    if latest
+                    else None,
+                    ui.p("Final forecast ", fmt(current["endpoint"], " in"))
+                    if current
+                    else None,
+                    class_="panel",
+                )
+            )
+        return ui.TagList(
+            ui.h1("Collection"),
+            ui.div(*cards, class_="cards")
+            if cards
+            else ui.p("Add a plant to start tracking its leaves."),
+        )
+
+    @reactive.effect
+    @reactive.event(input.create_plant)
+    def add_plant():
+        def operation(owner):
+            row = service.create_plant(
+                owner,
+                species=input.species(),
+                nickname=input.nickname(),
+                common_name=input.common_name(),
+                cultivar=input.cultivar(),
+                accession=input.accession(),
+                acquired=calendar_date.fromisoformat(input.acquired())
+                if input.acquired()
+                else None,
+                medium=input.plant_medium(),
+            )
+            plant_choice.set(str(row["id"]))
+            leaf_choice.set("")
+
+        action(operation, "Plant added")
+
+    @reactive.effect
+    @reactive.event(input.archive)
+    def archive():
+        def operation(owner):
+            plant = next(
+                (row for row in plants() if str(row["id"]) == selected_plant()), None
+            )
+            if not plant:
+                raise DomainError("Select a plant")
+            service.archive_plant(owner, plant["id"], not plant["archived"])
+
+        action(operation, "Plant archive status updated")
+
+    @reactive.effect
+    @reactive.event(input.start_leaf)
+    def add_leaf():
+        def operation(owner):
+            emergence = (
+                local_time(input.emergence_time(), zone())
+                if input.emergence_time()
+                else None
+            )
+            row = service.start_leaf(
+                owner,
+                selected_plant(),
+                emergence=emergence,
+                initial=input.initial(),
+                precision=input.emergence_precision(),
+                status=input.new_leaf_status(),
+                notes=input.leaf_notes(),
+                override=input.simultaneous(),
+            )
+            leaf_choice.set(str(row["id"]))
+            if input.initial():
+                try:
+                    service.run_forecast(
+                        owner,
+                        row["id"],
+                        zone(),
+                        str(profile().get("preferred_time", "21:30")),
+                    )
+                except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
+                    return False
+            return True
+
+        action(
+            operation,
+            "Leaf started. If the forecast is unavailable, retry from Dashboard.",
+        )
+
+    def care_form(local_zone, has_leaf):
+        categories = [
+            "medium change",
+            "repot",
+            "drought",
+            "fertilizer change",
+            "pest issue",
+            "humidity change",
+            "lighting change",
+            "temperature",
+            "other",
+        ]
+        return ui.tags.details(
+            ui.tags.summary("Log a care event"),
+            ui.input_select("category", "Category", categories),
+            datetime_field("care_start", "Starts", local_now(local_zone)),
+            datetime_field("care_end", "Ends (optional)"),
+            ui.input_select(
+                "care_precision", "Precision", ["exact", "approximate", "date only"]
+            ),
+            ui.input_text("severity", "Severity or quality"),
+            ui.input_text("attribute_value", "Measurement value (optional)"),
+            ui.input_text("attribute_unit", "Measurement unit (optional)"),
+            ui.input_text_area("care_notes", "Notes"),
+            ui.input_checkbox("care_leaf", "Link to this leaf") if has_leaf else None,
+            ui.input_action_button("care", "Save care event"),
+        )
+
+    @render.ui
+    def measurement():
+        if not signed_in():
+            return None
+        identity.owner()
+        if not selected_leaf():
+            return ui.TagList(
+                ui.p("Start or select a leaf to log measurements."),
+                care_form(zone(), False) if selected_plant() else None,
+            )
+        selected = next(row for row in leaves() if str(row["id"]) == selected_leaf())
+        local_zone = zone()
+        return ui.TagList(
+            ui.h1("Log a measurement"),
+            ui.div(
+                ui.input_text("length", "Blade length", placeholder="6 1/4"),
+                ui.input_select(
+                    "unit",
+                    "Unit",
+                    ["in", "cm"],
+                    selected=profile().get("preferred_unit", "in"),
+                ),
+                class_="form-row",
+            ),
+            datetime_field(
+                "observed", "Observed local date and time", local_now(local_zone)
+            ),
+            ui.tags.details(
+                ui.tags.summary("Quality, notes, or correction"),
+                ui.input_select(
+                    "fold",
+                    "If time occurs twice",
+                    {"": "Choose when needed", "0": "Earlier", "1": "Later"},
+                ),
+                ui.input_select(
+                    "precision", "Time precision", ["exact", "approximate", "date only"]
+                ),
+                ui.input_select(
+                    "quality", "Length quality", ["observed", "approximate"]
+                ),
+                ui.input_select(
+                    "blade",
+                    "Blade state",
+                    ["unknown", "rolled", "unfurling", "open", "firm"],
+                ),
+                ui.input_text_area("measurement_notes", "Notes"),
+                ui.input_checkbox(
+                    "replace", "Replace the observation at this timestamp"
+                ),
+                ui.input_checkbox(
+                    "confirm", "Confirm large length or legitimate decrease"
+                ),
+                ui.input_action_button("undo", "Undo observation at this timestamp"),
+            ),
+            ui.input_action_button("save", "Save measurement", class_="primary"),
+            ui.tags.details(
+                ui.tags.summary("Correct emergence"),
+                datetime_field(
+                    "corrected_emergence", "Corrected emergence date and time"
+                ),
+                ui.input_select(
+                    "corrected_precision",
+                    "Emergence time precision",
+                    ["exact", "approximate", "date only"],
+                ),
+                ui.input_action_button("correct_emergence", "Update emergence"),
+            ),
+            ui.tags.details(
+                ui.tags.summary("Record length stability, hardening, or stress"),
+                ui.input_select(
+                    "status",
+                    "Lifecycle stage",
+                    [
+                        "pre_emergence",
+                        "expanding",
+                        "length_stable",
+                        "hardened",
+                        "aborted",
+                    ],
+                    selected=selected["status"],
+                ),
+                datetime_field(
+                    "lifecycle_at", "Effective date and time", local_now(local_zone)
+                ),
+                ui.input_text("final", "Confirmed final length (in)"),
+                ui.input_text("width", "Final width (in)"),
+                ui.input_checkbox(
+                    "stressed",
+                    "Stressed or transition-affected",
+                    value=selected["stressed"],
+                ),
+                ui.input_checkbox(
+                    "exclude",
+                    "Exclude this leaf from reference selection",
+                    value=not selected["reference_eligible"],
+                ),
+                ui.input_text(
+                    "eligibility",
+                    "Reason to include a stressed leaf",
+                    value=selected["eligibility_reason"] or "",
+                ),
+                ui.input_action_button("complete", "Save lifecycle"),
+            ),
+            care_form(local_zone, True),
+        )
+
+    @reactive.effect
+    @reactive.event(input.save, input.undo)
+    def observation():
+        undo = input.undo() and input.undo() != undo_count.get()
+        undo_count.set(input.undo())
+        try:
+            owner = identity.owner()
+            observed = local_time(
+                input.observed(), zone(), int(input.fold()) if input.fold() else None
+            )
+            original, unit = input.length(), input.unit()
+            if undo:
+                existing = next(
+                    (
+                        row
+                        for row in service.get_active_measurements(
+                            owner, selected_leaf()
+                        )
+                        if row["observed_at"] == observed
+                    ),
+                    None,
+                )
+                if not existing:
+                    raise DomainError(
+                        "There is no current observation at this timestamp"
+                    )
+                original, unit = existing["original"], existing["unit"]
+            fingerprint = (
+                selected_leaf(),
+                observed,
+                original,
+                unit,
+                input.precision(),
+                input.quality(),
+                input.blade(),
+                input.measurement_notes(),
+                bool(undo),
+                input.replace(),
+            )
+            if request_payload.get() != fingerprint:
+                request.set(uuid4())
+                request_payload.set(fingerprint)
+            service.save_measurement(
+                owner,
+                selected_leaf(),
+                observed_at=observed,
+                original=original,
+                unit=unit,
+                request_id=request.get(),
+                precision=input.precision(),
+                quality=input.quality(),
+                blade_state=input.blade(),
+                notes=input.measurement_notes(),
+                replace=input.replace() or undo,
+                confirm=input.confirm(),
+                void=bool(undo),
+            )
+        except (AuthError, DomainError) as error:
+            set_notice(str(error))
+            return
+        except SQLAlchemyError:
+            set_notice(
+                "Measurement unsaved. Check the connection and retry. Your draft is still here."
+            )
+            return
+        ui.update_text("length", value="")
+        invalidate()
+        try:
+            rerun(owner)
+            set_notice("Observation withdrawn" if undo else "Measurement saved")
+        except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
+            set_notice("Measurement saved. Forecast unavailable. Retry from Dashboard.")
+        ui.update_navset("navigation", selected="Dashboard")
+
+    undo_count = reactive.value(0)
+
+    @reactive.effect
+    @reactive.event(input.correct_emergence)
+    def correct_emergence():
+        def operation(owner):
+            effective = (
+                local_time(input.corrected_emergence(), zone())
+                if input.corrected_emergence()
+                else None
+            )
+            service.correct_emergence(
+                owner, selected_leaf(), effective, input.corrected_precision()
+            )
+            try:
+                rerun(owner)
+            except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
+                pass
+
+        action(
+            operation,
+            "Emergence updated. Retry from Dashboard if the forecast is unavailable.",
+        )
+
+    @reactive.effect
+    @reactive.event(input.complete)
+    def complete():
+        def operation(owner):
+            service.complete_leaf(
+                owner,
+                selected_leaf(),
+                status=input.status(),
+                final=input.final(),
+                width=input.width(),
+                at=local_time(input.lifecycle_at(), zone()),
+                stressed=input.stressed(),
+                eligible=not input.exclude()
+                and (not input.stressed() or bool(input.eligibility().strip())),
+                reason=input.eligibility().strip() or None,
+            )
+            try:
+                rerun(owner)
+            except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
+                pass
+
+        action(
+            operation,
+            "Lifecycle saved. Retry from Dashboard if the forecast is unavailable.",
+        )
+
+    @reactive.effect
+    @reactive.event(input.care)
+    def care():
+        action(
+            lambda owner: service.log_care_event(
+                owner,
+                selected_plant(),
+                leaf=selected_leaf() if selected_leaf() and input.care_leaf() else None,
+                category=input.category(),
+                starts_at=local_time(input.care_start(), zone()),
+                ends_at=local_time(input.care_end(), zone())
+                if input.care_end()
+                else None,
+                precision=input.care_precision(),
+                notes=input.care_notes(),
+                severity=input.severity(),
+                attributes={
+                    "value": input.attribute_value(),
+                    "unit": input.attribute_unit(),
+                }
+                if input.attribute_value()
+                else None,
+            ),
+            "Care event saved",
+        )
+
+    @render.ui
+    def settings_form():
+        if not signed_in():
+            return None
+        identity.owner()
+        values = profile()
+        return ui.TagList(
+            ui.input_text(
+                "timezone", "Time zone", values.get("timezone", config.timezone)
+            ),
+            ui.input_text(
+                "preferred",
+                "Preferred measurement time (24-hour)",
+                str(values.get("preferred_time", "21:30"))[:5],
+            ),
+            ui.input_select(
+                "preferred_unit",
+                "Preferred entry unit",
+                ["in", "cm"],
+                selected=values.get("preferred_unit", "in"),
+            ),
+            ui.input_action_button("preferences", "Save settings"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.preferences)
+    def preferences():
+        action(
+            lambda owner: service.settings(
+                owner, input.timezone(), input.preferred(), input.preferred_unit()
+            ),
+            "Settings saved",
+        )
+
+    @reactive.effect
+    @reactive.event(input.retry)
+    def retry():
+        action(
+            lambda owner: rerun(
+                owner,
+                local_time(input.next_target(), zone())
+                if input.next_target()
+                else None,
+            ),
+            "Forecast calculation finished",
+        )
+
+    @render.ui
+    def archive_picker():
+        if not signed_in():
+            return None
+        owner = identity.owner()
+        revision.get()
+        leaf = selected_leaf()
+        if not leaf:
+            return None
+        history = service.get_forecast_history(owner, leaf)
+        local_zone = zone()
+        options = {"": "Current observations and forecast"}
+        options.update(
+            {
+                str(row["id"]): (
+                    f"Legacy · cutoff {date(row['cutoff'], local_zone)}"
+                    if row["status"] == "legacy"
+                    else f"{date(row['issued_at'], local_zone)} · {row['status']}"
+                )
+                for row in history
+                if row["kind"] == "official"
+            }
+        )
+        if len(options) > 1:
+            return ui.input_select("archive_forecast", "Forecast snapshot", options)
+
+    @render.ui
+    def dashboard():
+        if not signed_in():
+            return None
+        try:
+            identity.owner()
+            data = dashboard_data()
+        except (AuthError, SQLAlchemyError):
+            return ui.p("Dashboard unavailable. Reconnect or sign in again.")
+        if not data:
+            return ui.div(
+                ui.h1("Growth dashboard"),
+                ui.p("Add a plant and start a leaf from Collection."),
+                class_="panel",
+            )
+        origin, initial, observed = elapsed(data)
+        latest = observed[-1] if observed else None
+        current = data["current"] or {}
+        official = current.get("endpoint")
+        target = current.get("next_length")
+        archived = "archive_forecast" in input and bool(input.archive_forecast())
+        if archived and current:
+            issue_quality = data["run"]["snapshot"].get("issuance_precision", "exact")
+            archive_note = ui.p(
+                f"Archived forecast · {current['status']} · issuance {issue_quality}",
+                class_="eyebrow",
+            )
+        else:
+            archive_note = None
+        diagnostic = data["run"]["diagnostics"] if data["run"] else {}
+        previous = next(
+            (
+                row
+                for row in data["history"]
+                if row["kind"] == "official"
+                and row["id"] != current.get("id")
+                and (
+                    not archived
+                    or row["cutoff"] <= current.get("cutoff", row["cutoff"])
+                )
+                and row["endpoint"] is not None
+            ),
+            None,
+        )
+        delta = (
+            official - previous["endpoint"]
+            if official is not None and previous
+            else None
+        )
+        reference = data["reference"]
+        rate = latest["rate"] if latest else None
+        last_rate = observed[-2]["rate"] if len(observed) > 1 else None
+        velocity_change = (
+            rate - last_rate if rate is not None and last_rate is not None else None
+        )
+        stable_hint = any(
+            1 <= (b["observed_at"] - a["observed_at"]) / DAY <= 2
+            and abs(b["length_in"] - a["length_in"]) <= 0.0625
+            for a in data["actual"][:-1]
+            for b in data["actual"][-1:]
+        )
+        return ui.TagList(
+            ui.div(
+                ui.tags.article(
+                    ui.h2("Projected final blade length"),
+                    archive_note,
+                    ui.div(fmt(official, " in"), class_="forecast-value"),
+                    ui.p(
+                        diagnostic.get(
+                            "diagnostic", "Save an observation or retry the forecast."
+                        )
+                        if official is None
+                        else f"{current['confidence'].capitalize()} confidence"
+                    ),
+                    ui.p(
+                        "Scenario range (in) ",
+                        fmt(current["lower_bound"]),
+                        "–",
+                        fmt(current["upper_bound"]),
+                    )
+                    if current.get("lower_bound") is not None
+                    else None,
+                    ui.p(
+                        f"Previous {fmt(previous['endpoint'], ' in')} · {float(delta):+.2f} in "
+                        f"({float(delta / previous['endpoint'] * 100):+.1f}%)"
+                    )
+                    if delta is not None
+                    else None,
+                    ui.p("Projected multiplier ", fmt(float(official) / initial, "×"))
+                    if initial and official
+                    else None,
+                    class_="forecast panel",
+                ),
+                ui.tags.article(
+                    ui.h2("Next measurement"),
+                    ui.div(fmt(target, " in"), class_="forecast-value"),
+                    ui.p(
+                        date(current.get("target"), zone())
+                        if target is not None
+                        else "Insufficient observations"
+                    ),
+                    ui.p("Expected gain ", fmt(float(target) - latest["length"], " in"))
+                    if latest and target is not None
+                    else None,
+                    ui.p("Strict +24h from latest ", fmt(diagnostic["plus_24"], " in"))
+                    if diagnostic.get("plus_24") is not None
+                    else None,
+                    class_="forecast panel",
+                ),
+                class_="headlines",
+            ),
+            ui.div(
+                ui.span("CURRENT LENGTH", class_="eyebrow"),
+                ui.tags.strong(fmt(latest["length"], " in") if latest else "—"),
+                ui.p(
+                    date(data["actual"][-1]["observed_at"], zone())
+                    if latest
+                    else "No observations",
+                    f" · Day {latest['day']:.3f} · {data['actual'][-1]['precision']}"
+                    if latest
+                    else "",
+                ),
+                ui.div(
+                    *[
+                        ui.div(ui.span(label), ui.tags.strong(value))
+                        for label, value in (
+                            (
+                                "Last gain",
+                                fmt(latest["gain"], " in") if latest else "—",
+                            ),
+                            (
+                                "Last gain %",
+                                fmt(latest["gain_pct"], "%") if latest else "—",
+                            ),
+                            ("24h velocity", fmt(rate, " in/day")),
+                            ("Velocity change", fmt(velocity_change, " in/day")),
+                            (
+                                "Velocity change %",
+                                fmt(velocity_change / last_rate * 100, "%")
+                                if velocity_change is not None and last_rate
+                                else "—",
+                            ),
+                            (
+                                "Expansion",
+                                fmt(latest["multiplier"], "×") if latest else "—",
+                            ),
+                            (
+                                "Expansion gain %",
+                                fmt((latest["multiplier"] - 1) * 100, "%")
+                                if latest and latest["multiplier"]
+                                else "—",
+                            ),
+                            (
+                                "Average velocity",
+                                fmt(latest["mean"], " in/day") if latest else "—",
+                            ),
+                            (
+                                "Peak observed rate",
+                                fmt(
+                                    max(
+                                        (
+                                            row["rate"]
+                                            for row in observed
+                                            if row["rate"] is not None
+                                        ),
+                                        default=None,
+                                    ),
+                                    " in/day",
+                                ),
+                            ),
+                            (
+                                "Projected size-up",
+                                fmt(100 * (official / reference["final"] - 1), "%")
+                                if official and reference
+                                else "—",
+                            ),
+                            (
+                                "Projected plateau",
+                                f"Day {current['plateau']:.2f} · {date(origin + current['plateau'] * DAY, zone())}"
+                                if origin and current.get("plateau") is not None
+                                else "—",
+                            ),
+                            ("Current phase", data["leaf"]["status"].replace("_", " ")),
+                        )
+                    ],
+                    class_="metrics",
+                ),
+                ui.p(
+                    "Recent measurements suggest stable length. Confirm the lifecycle change in Log."
+                )
+                if stable_hint and data["leaf"]["status"] == "expanding"
+                else None,
+                class_="panel",
+            ),
+            ui.tags.details(
+                ui.tags.summary("Retry or choose a future target"),
+                datetime_field("next_target", "Future local target (optional)"),
+                ui.input_action_button("retry", "Calculate forecast"),
+            ),
+            ui.h2("Growth trajectory"),
+        )
+
+    @render.ui
+    def chart_controls():
+        if not signed_in():
+            return None
+        identity.owner()
+        data = dashboard_data()
+        if not data or not data["actual"]:
+            return None
+        current = data["current"]
+        original = (
+            float(current["endpoint"]) if current and current["endpoint"] else None
+        )
+        return ui.TagList(
+            ui.input_checkbox("care_overlay", "Show care events"),
+            ui.input_checkbox("normalized", "Normalize to emergence length"),
+            ui.tags.details(
+                ui.tags.summary("Explore a scenario"),
+                ui.p(
+                    "Scenario range is a set of alternatives, not a confidence interval."
+                ),
+                ui.input_checkbox(
+                    "scenario", "Explore alternate endpoint and duration"
+                ),
+                ui.input_slider(
+                    "scenario_length",
+                    "Final length (in)",
+                    0.0625,
+                    max(100, (original or 1) * 2),
+                    original or 1,
+                    step=0.0625,
+                ),
+                ui.input_slider(
+                    "scenario_duration",
+                    "Plateau day",
+                    1,
+                    180,
+                    min(180, max(1, current["plateau"] or 25)) if current else 25,
+                ),
+                ui.input_action_button("reset_scenario", "Reset to official"),
+            )
+            if original
+            else None,
+        )
+
+    @reactive.effect
+    @reactive.event(input.reset_scenario)
+    def reset_scenario():
+        ui.update_checkbox("scenario", value=False)
+        data = dashboard_data()
+        if data and data["current"]:
+            ui.update_slider(
+                "scenario_length", value=float(data["current"]["endpoint"])
+            )
+            ui.update_slider("scenario_duration", value=data["current"]["plateau"])
+
+    @reactive.calc
+    def alternate():
+        data = dashboard_data()
+        if (
+            not data
+            or not data["current"]
+            or not data["current"]["endpoint"]
+            or not input.scenario()
+        ):
+            return None
+        origin, _initial, observed = elapsed(data)
+        latest = observed[-1]
+        target = (data["current"]["target"] - origin) / DAY
+        endpoint = max(latest["length"], input.scenario_length())
+        plateau = max(latest["day"] + 0.25, input.scenario_duration())
+        next_length = min(
+            endpoint, max(latest["length"], float(data["current"]["next_length"]))
+        )
+        return curve(
+            latest["day"], latest["length"], target, next_length, plateau, endpoint
+        )
+
+    @reactive.effect
+    async def update_charts():
+        if not signed_in():
+            await session.send_custom_message("leaflab.charts", {"charts": None})
+            return
+        try:
+            identity.owner()
+            data = dashboard_data()
+        except (AuthError, SQLAlchemyError):
+            await session.send_custom_message("leaflab.charts", {"charts": None})
+            return
+        if not data or not data["actual"]:
+            await session.send_custom_message("leaflab.charts", {"charts": None})
+            return
+        scenario = alternate()
+        local_zone = zone()
+        normalize = bool(input.normalized()) and bool(elapsed(data)[1])
+        charts = {
+            "trajectory": plot(
+                data, local_zone, scenario, normalize, care=bool(input.care_overlay())
+            ),
+            "velocity": plot(data, local_zone, scenario, velocity=True),
+        }
+        for chart in charts.values():
+            chart.update_layout(uirevision=str(data["leaf"]["id"]))
+        await session.send_custom_message(
+            "leaflab.charts",
+            {
+                "charts": {
+                    name: json.loads(chart.to_json()) for name, chart in charts.items()
+                }
+            },
+        )
+
+    @render.ui
+    def details():
+        if not signed_in():
+            return None
+        identity.owner()
+        data = dashboard_data()
+        if not data or not data["actual"]:
+            return None
+        origin, initial, observed = elapsed(data)
+        curves = comparison_curves(data)
+        daily = alternate() or curves["official"]
+        latest = observed[-1]
+        reference = data["reference"]
+        ref_final = float(reference["final"]) if reference else None
+        diag = data["run"]["diagnostics"] if data["run"] else {}
+        comparison = [
+            ("Historical reference", ref_final, "historical"),
+            ("Relative curve diagnostic", diag.get("relative"), None),
+        ]
+        comparison.extend(
+            (row["kind"].replace("_", " "), float(row["endpoint"]), row["kind"])
+            for row in data["history"]
+            if row["endpoint"]
+            and (row["kind"].startswith("baseline") or row == data["current"])
+        )
+        comparisons = []
+        for label, final, kind in comparison:
+            if final is None:
+                continue
+            aligned = interpolate(curves[kind], latest["day"]) if kind else None
+            comparisons.append(
+                (
+                    label,
+                    fmt(final),
+                    fmt(100 * latest["length"] / final, "%"),
+                    fmt(final / initial, "×") if initial else "—",
+                    fmt((final / ref_final - 1) * 100, "%") if ref_final else "—",
+                    fmt(latest["length"] - aligned) if aligned is not None else "—",
+                )
+            )
+        evidence = interpolate(curves["historical"], latest["day"])
+        assessment_text = [
+            f"Latest measured velocity {fmt(latest['rate'], ' in/day', 4)}.",
+            f"At Day {latest['day']:.3f}, observed length differs from reference by "
+            f"{latest['length'] - evidence:+.3f} in."
+            if evidence is not None
+            else "No time-aligned reference.",
+            f"Forecast confidence {data['current']['confidence']}."
+            if data["current"]
+            else "No current forecast.",
+        ]
+        return ui.TagList(
+            ui.p(" ".join(assessment_text)),
+            ui.tags.details(
+                ui.tags.summary("Daily forecast"),
+                table(
+                    [
+                        "Day",
+                        "Local time",
+                        "Reference (in)",
+                        "Frozen multiplier",
+                        "Frozen square",
+                        "Length (in)",
+                        "Gain (in)",
+                        "% of target",
+                    ],
+                    [
+                        (
+                            fmt(x, digits=3),
+                            date(origin + x * DAY, zone()),
+                            fmt(interpolate(curves["historical"], x)),
+                            fmt(interpolate(curves["baseline_constant"], x)),
+                            fmt(interpolate(curves["baseline_square"], x)),
+                            fmt(y),
+                            fmt(y - daily[i - 1][1]) if i else "—",
+                            fmt(100 * y / daily[-1][1], "%"),
+                        )
+                        for i, (x, y) in enumerate(daily)
+                    ],
+                ),
+            ),
+            ui.tags.details(
+                ui.tags.summary("Observation log"),
+                table(
+                    [
+                        "Time",
+                        "Day",
+                        "Inches",
+                        "Gain",
+                        "Hours",
+                        "In/day",
+                        "Multiplier",
+                        "Quality",
+                    ],
+                    [
+                        (
+                            date(row["observed_at"], zone(), row["precision"]),
+                            fmt(metric["day"], digits=3),
+                            fmt(metric["length"]),
+                            fmt(metric["gain"]),
+                            fmt(metric["hours"]),
+                            fmt(metric["rate"], digits=4),
+                            fmt(metric["multiplier"], "×"),
+                            row["quality"] + " · " + row["precision"],
+                        )
+                        for row, metric in zip(data["actual"], observed)
+                    ],
+                ),
+            ),
+            ui.tags.details(
+                ui.tags.summary("Compare forecast endpoints"),
+                table(
+                    [
+                        "Forecast",
+                        "Final (in)",
+                        "Progress",
+                        "Multiplier",
+                        "Size-up",
+                        "Residual (in)",
+                    ],
+                    comparisons,
+                ),
+            ),
+        )
+
+    @render.ui
+    def history():
+        if not signed_in():
+            return None
+        identity.owner()
+        data = dashboard_data()
+        if not data:
+            return ui.p("Select a leaf to view history.")
+        summary = assessment(data["scores"], data["actual"])
+        owner = identity.owner()
+        generations = []
+        for leaf in leaves():
+            actual = service.get_active_measurements(owner, leaf["id"])
+            initial = (
+                float(actual[0]["length_in"])
+                if actual and actual[0]["observed_at"] == leaf["emergence"]
+                else None
+            )
+            final = float(leaf["final"]) if leaf["final"] else None
+            origin = leaf["emergence"] or (actual[0]["observed_at"] if actual else None)
+            duration = (
+                (leaf["stable_at"] - leaf["emergence"]) / DAY
+                if leaf["emergence"] and leaf["stable_at"]
+                else None
+            )
+            measured = metrics(
+                [(row["observed_at"] - origin) / DAY for row in actual],
+                [float(row["length_in"]) for row in actual],
+                initial,
+            )
+            peak = max(
+                (row["rate"] for row in measured if row["rate"] is not None),
+                default=None,
+            )
+            generations.append(
+                (
+                    leaf["number"],
+                    leaf["status"],
+                    date(leaf["emergence"], zone()),
+                    fmt(initial),
+                    fmt(final),
+                    fmt(final / initial, "×") if final and initial else "—",
+                    fmt(duration),
+                    fmt(peak),
+                    leaf["medium"],
+                    "Stressed · " + (leaf["notes"] or "")
+                    if leaf["stressed"]
+                    else leaf["notes"],
+                )
+            )
+        superseded = {row["supersedes"] for row in data["scores"]}
+        latest_measurements = {
+            str(row["id"])
+            for row in service.get_active_measurements(owner, selected_leaf())
+        }
+        visible_scores = [
+            row
+            for row in data["scores"]
+            if row["id"] not in superseded
+            and (
+                row["measurement_id"] is None
+                or str(row["measurement_id"]) in latest_measurements
+            )
+        ]
+        return ui.TagList(
+            ui.h1("History"),
+            ui.h2("Forecast performance"),
+            ui.p(
+                f"{summary['count']} matched target(s) · MAE {summary['mae']:.3f} in · "
+                f"RMSE {summary['rmse']:.3f} in · Bias {summary['bias']:+.3f} in"
+            )
+            if summary
+            else ui.p("No eligible matched predictions yet."),
+            table(
+                [
+                    "Target",
+                    "Actual time",
+                    "Original prediction",
+                    "Aligned",
+                    "Actual",
+                    "Original error",
+                    "Aligned error",
+                    "Error %",
+                    "Issuance stage",
+                    "Days before confirmed plateau",
+                ],
+                [
+                    (
+                        date(row["target"], zone())
+                        if row["target"]
+                        else "Confirmed final",
+                        date(row["actual_at"], zone()),
+                        fmt(row["prediction"]),
+                        fmt(row["aligned"]),
+                        fmt(row["actual"]),
+                        fmt(row["actual"] - row["prediction"]),
+                        fmt(row["actual"] - row["aligned"]) if row["aligned"] else "—",
+                        fmt(
+                            100
+                            * (
+                                row["actual"] / (row["aligned"] or row["prediction"])
+                                - 1
+                            ),
+                            "%",
+                        ),
+                        row.get("stage"),
+                        fmt(row["days_before_plateau"])
+                        if "days_before_plateau" in row
+                        else "—",
+                    )
+                    for row in visible_scores
+                ],
+            ),
+            ui.h2("Forecast archive"),
+            table(
+                ["Issued", "Kind", "Final", "Next", "Target", "Status"],
+                [
+                    (
+                        date(row["issued_at"], zone()),
+                        row["kind"],
+                        fmt(row["endpoint"]),
+                        fmt(row["next_length"]),
+                        date(row["target"], zone()),
+                        row["status"],
+                    )
+                    for row in data["history"]
+                ],
+            ),
+            ui.h2("Leaf generations"),
+            table(
+                [
+                    "Leaf",
+                    "Stage",
+                    "Emergence",
+                    "Initial (in)",
+                    "Final (in)",
+                    "Expansion",
+                    "Duration (days)",
+                    "Peak (in/day)",
+                    "Medium",
+                    "Context",
+                ],
+                generations,
+            ),
+            ui.h2("Care events"),
+            table(
+                ["Start", "End", "Category", "Precision", "Notes"],
+                [
+                    (
+                        date(row["starts_at"], zone(), row["precision"]),
+                        date(row["ends_at"], zone(), row["precision"]),
+                        row["category"],
+                        row["precision"],
+                        row["notes"],
+                    )
+                    for row in data["care"]
+                ],
+            ),
+        )
+
+    def authorized_export():
+        try:
+            owner = identity.owner()
+        except AuthError:
+            raise HTTPException(401, "Sign in to export") from None
+        try:
+            return service.export_owner_data(owner)
+        except SQLAlchemyError:
+            raise HTTPException(503, "Export temporarily unavailable") from None
+
+    @output(suspend_when_hidden=False)
+    @render.download_button(filename="leaflab.json", media_type="application/json")
+    def download_json():
+        return (json_data(authorized_export()),)
+
+    @output(suspend_when_hidden=False)
+    @render.download_button(filename="leaflab-csv.zip", media_type="application/zip")
+    def download_zip():
+        from io import BytesIO
+        from zipfile import ZIP_DEFLATED, ZipFile
+
+        values = authorized_export()
+        stream = BytesIO()
+        with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
+            for name in TABLES:
+                archive.writestr(name + ".csv", export_csv(values[name]))
+        return (stream.getvalue(),)
+
+
+app = App(app_ui, server, static_assets=Path(__file__).parent / "www")
+
+app.sanitize_errors = True
+app.sanitize_error_msg = (
+    "This view is unavailable. Check the connection or sign in again."
+)

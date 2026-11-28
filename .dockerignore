@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!requirements.txt
+!app.py
+!leaflab/
+!leaflab/**
+!www/
+!www/**
+**/__pycache__/

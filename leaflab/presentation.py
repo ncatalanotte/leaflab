@@ -1,0 +1,328 @@
+from bisect import bisect_right
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import plotly.graph_objects as go
+from shiny import ui
+
+from .model import metrics
+from .service import DAY
+
+COLORS = {
+    "official": "#8454b3",
+    "baseline_constant": "#307aa2",
+    "baseline_square": "#9b620e",
+}
+LABELS = {
+    "official": "Official projection",
+    "baseline_constant": "Frozen multiplier",
+    "baseline_square": "Frozen square hypothesis",
+}
+
+
+def fmt(value, suffix="", digits=2):
+    return "Unavailable" if value is None else f"{value:,.{digits}f}{suffix}"
+
+
+def date(value, zone, precision=None):
+    if not value:
+        return "—"
+    local = value.astimezone(ZoneInfo(zone))
+    if precision and "date" in precision.lower():
+        return local.strftime("%b %d, %Y")
+    return local.strftime("%b %d, %Y · %I:%M %p %Z")
+
+
+def local_now(zone):
+    return datetime.now(UTC).astimezone(ZoneInfo(zone)).strftime("%Y-%m-%dT%H:%M")
+
+
+def datetime_field(name, label, value=""):
+    return ui.div(
+        ui.tags.label(label, **{"for": name}),
+        ui.tags.input(
+            id=name, type="datetime-local", value=value, class_="form-control"
+        ),
+        class_="shiny-input-container",
+    )
+
+
+def table(headers, records):
+    return ui.div(
+        ui.tags.table(
+            ui.tags.thead(
+                ui.tags.tr(*(ui.tags.th(label, scope="col") for label in headers))
+            ),
+            ui.tags.tbody(
+                *(
+                    ui.tags.tr(
+                        *(
+                            ui.tags.td(str(value) if value is not None else "—")
+                            for value in row
+                        )
+                    )
+                    for row in records
+                )
+            ),
+            class_="journal-table",
+        ),
+        class_="table-scroll",
+        tabindex=0,
+    )
+
+
+def elapsed(data):
+    actual = data["actual"]
+    origin = data["leaf"]["emergence"] or (actual[0]["observed_at"] if actual else None)
+    initial = (
+        float(actual[0]["length_in"])
+        if actual and actual[0]["observed_at"] == data["leaf"]["emergence"]
+        else None
+    )
+    return (
+        origin,
+        initial,
+        metrics(
+            [(row["observed_at"] - origin) / DAY for row in actual],
+            [float(row["length_in"]) for row in actual],
+            initial,
+        ),
+    )
+
+
+def interpolate(points, day):
+    if not points or day < points[0][0] or day > points[-1][0]:
+        return None
+    index = bisect_right(points, (day, float("inf")))
+    if index == len(points):
+        return points[-1][1]
+    x0, y0 = points[index - 1]
+    x1, y1 = points[index]
+    return y0 + (y1 - y0) * (day - x0) / (x1 - x0)
+
+
+def comparison_curves(data):
+    result = {key: [] for key in ("historical", *COLORS)}
+    if data["reference"]:
+        start = data["reference"]["emergence"]
+        result["historical"] = [
+            ((row["observed_at"] - start) / DAY, float(row["length_in"]))
+            for row in data["anchors"]
+        ]
+    for point in data["points"]:
+        if point["kind"] in result:
+            result[point["kind"]].append((point["day"], float(point["length_in"])))
+    return result
+
+
+def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False):
+    fig = go.Figure()
+    fig.update_layout(
+        template="plotly_white",
+        autosize=True,
+        height=365,
+        margin=dict(l=48, r=15, t=16, b=58),
+        legend=dict(orientation="h", y=-0.26),
+        xaxis_title="Elapsed day",
+        yaxis_title="Inches per day"
+        if velocity
+        else "Length ÷ emergence length"
+        if normalize
+        else "Blade length (in)",
+        font=dict(family="system-ui", color="#23443b"),
+        paper_bgcolor="#fffdf8",
+        plot_bgcolor="#fffdf8",
+        dragmode="pan",
+    )
+    origin, initial, observed = elapsed(data)
+    if not origin:
+        return fig
+    scale = initial if normalize and initial and not velocity else 1
+
+    def trace(
+        xs, ys, name, color, dash="solid", mode="lines", hover=None, symbol="circle"
+    ):
+        fig.add_trace(
+            go.Scatter(
+                x=xs,
+                y=[y / scale for y in ys],
+                name=name,
+                mode=mode,
+                line=dict(color=color, dash=dash, width=2.5),
+                marker=dict(symbol=symbol, size=8),
+                text=hover,
+                hovertemplate="%{text}<br>Day %{x:.3f} · %{y:.3f}<extra>%{fullData.name}</extra>"
+                if hover
+                else None,
+            )
+        )
+
+    def bars(xs, ys, labels, name, color):
+        centers = [(a + b) / 2 for a, b in zip(xs, xs[1:])]
+        widths = [b - a for a, b in zip(xs, xs[1:])]
+        rates = [(b - a) / w for a, b, w in zip(ys, ys[1:], widths)]
+        fig.add_bar(
+            x=centers,
+            y=rates,
+            width=widths,
+            name=name,
+            marker_color=color,
+            opacity=0.65,
+            text=labels,
+            hovertemplate="%{text}<br>%{y:.4f} in/day<extra></extra>",
+        )
+
+    actual_x = [row["day"] for row in observed]
+    actual_y = [row["length"] for row in observed]
+    actual_info = [
+        f"{date(row['observed_at'], zone)}<br>{row['quality']} · {row['precision']}"
+        for row in data["actual"]
+    ]
+    if velocity:
+        bars(
+            actual_x,
+            actual_y,
+            [
+                f"{entry['gain']:.3f} in over {entry['hours']:.2f}h<br>{actual_info[i - 1]} → {actual_info[i]}"
+                for i, entry in enumerate(observed[1:], start=1)
+            ],
+            "Observed intervals",
+            "#3a8d65",
+        )
+    else:
+        trace(
+            actual_x,
+            actual_y,
+            "Actual observations",
+            "#2f7a53",
+            mode="lines+markers",
+            hover=actual_info,
+        )
+
+    if data["reference"]:
+        reference = data["reference"]
+        ref_x = [
+            (row["observed_at"] - reference["emergence"]) / DAY
+            for row in data["anchors"]
+        ]
+        ref_y = [float(row["length_in"]) for row in data["anchors"]]
+        label = f"Reference {reference.get('specimen', '')} L{reference['number']} · {reference['medium'] or 'medium unspecified'}"
+        if normalize and initial and ref_y:
+            ref_y = [y * initial / ref_y[0] for y in ref_y]
+        if velocity:
+            bars(
+                ref_x,
+                ref_y,
+                ["Reference interval mean"] * (len(ref_x) - 1),
+                label,
+                "#838984",
+            )
+            peak = max(
+                (
+                    (b - a) / (d - c)
+                    for a, b, c, d in zip(ref_y, ref_y[1:], ref_x, ref_x[1:])
+                ),
+                default=None,
+            )
+            if peak is not None:
+                fig.add_hline(
+                    y=peak, line_dash="dot", annotation_text="Reference peak interval"
+                )
+        else:
+            trace(ref_x, ref_y, "Reference interpolation", "#999e9a", "dash")
+            trace(
+                ref_x,
+                ref_y,
+                label,
+                "#777d78",
+                mode="markers",
+                hover=[
+                    date(row["observed_at"], zone, row["precision"])
+                    + " · "
+                    + row["precision"]
+                    for row in data["anchors"]
+                ],
+            )
+
+    current = data["current"]
+    for kind, color in COLORS.items():
+        points = [
+            (row["day"], float(row["length_in"]))
+            for row in data["points"]
+            if row["kind"] == kind
+        ]
+        if kind == "official" and alternate:
+            points = alternate
+        if not points:
+            continue
+        xs, ys = zip(*points)
+        if velocity:
+            if kind == "official":
+                bars(
+                    xs,
+                    ys,
+                    ["Modeled interval"] * (len(xs) - 1),
+                    "Scenario velocity" if alternate else "Modeled velocity",
+                    color,
+                )
+            continue
+        trace(
+            xs,
+            ys,
+            "Explored scenario" if kind == "official" and alternate else LABELS[kind],
+            color,
+            "dash",
+            hover=[date(origin + day * DAY, zone) + " · modeled" for day in xs],
+        )
+    if current and not velocity and not alternate:
+        if current["next_length"] is not None:
+            trace(
+                [(current["target"] - origin) / DAY],
+                [float(current["next_length"])],
+                "Next scheduled measurement",
+                COLORS["official"],
+                mode="markers",
+                symbol="circle-open",
+            )
+        if current["plateau"] is not None:
+            fig.add_vline(x=current["plateau"], line_dash="dot")
+            fig.add_annotation(
+                x=current["plateau"],
+                y=1,
+                yref="paper",
+                showarrow=False,
+                text="Projected length plateau"
+                + (
+                    "<br>Hardening unmeasured"
+                    if not data["leaf"]["hardened_at"]
+                    else ""
+                ),
+            )
+    if not velocity and data["leaf"]["hardened_at"]:
+        fig.add_vline(
+            x=(data["leaf"]["hardened_at"] - origin) / DAY,
+            line_dash="dot",
+            annotation_text="Hardening recorded",
+        )
+    if care and not velocity:
+        latest_day = observed[-1]["day"]
+        for event in data["care"]:
+            start = (event["starts_at"] - origin) / DAY
+            end = (event["ends_at"] - origin) / DAY if event["ends_at"] else start
+            if start > latest_day or end < -30:
+                continue
+            if end > start:
+                fig.add_vrect(
+                    x0=start, x1=end, fillcolor="#a6b69f", opacity=0.18, line_width=0
+                )
+            else:
+                fig.add_vline(x=start, line_dash="dot", line_color="#609276")
+            fig.add_annotation(
+                x=start,
+                y=0,
+                yref="paper",
+                showarrow=False,
+                yshift=15,
+                text=f"{event['category']} ({event['precision']})",
+            )
+    return fig

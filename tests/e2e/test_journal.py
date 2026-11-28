@@ -1,0 +1,138 @@
+import os
+from datetime import datetime, timedelta
+from urllib.parse import urljoin
+from uuid import uuid4
+
+import pytest
+from playwright.sync_api import expect
+
+pytestmark = pytest.mark.e2e
+
+
+def test_mobile_journal(page):
+    url = os.environ.get("LEAFLAB_TEST_APP_URL")
+    if not url:
+        pytest.skip("Set LEAFLAB_TEST_APP_URL to the isolated loopback app")
+    page.set_viewport_size({"width": 390, "height": 844})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
+    expect(page.get_by_role("tab", name="Collection")).to_have_count(0)
+    page.get_by_label("Email").fill("213be940-e02a-4cad-89ab-8e34a25321b4")
+    page.get_by_label("Password").fill("leaflab-test")
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    page.get_by_role("tab", name="Collection").click()
+    page.get_by_text("Add a plant", exact=True).click()
+    nickname = f"Browser {uuid4().hex[:8]}"
+    page.get_by_label("Scientific name").fill("Anthurium browser test")
+    page.get_by_label("Nickname").fill(nickname)
+    page.get_by_role("button", name="Add plant").click()
+    expect(page.get_by_role("heading", name=nickname)).to_be_visible()
+    page.get_by_text("Start a leaf", exact=True).click()
+    old = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+    page.get_by_label("Emergence date and time").fill(old)
+    page.get_by_label("Emergence length (in)").fill("3.625")
+    page.get_by_role("button", name="Start leaf", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text("Leaf started")
+    page.get_by_role("tab", name="Log").click()
+    page.get_by_label("Blade length").fill("4.125")
+    observed = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+    page.get_by_label("Observed local date and time").fill(observed)
+    page.get_by_role("button", name="Save measurement").click()
+    expect(page.locator("#notice")).to_have_text("Measurement saved")
+    expect(
+        page.get_by_role("heading", name="Next measurement", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_text("4.12 in", exact=True)).to_be_visible()
+    expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(
+        page.get_by_role("heading", name="Projected final blade length")
+    ).to_be_visible()
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
+    assert not errors
+
+
+def test_reference_scenario_and_scoped_export(page, tmp_path):
+    import json
+    from pathlib import Path
+    from uuid import UUID
+
+    from leaflab.auth import Owner
+    from leaflab.db import engine_for
+    from leaflab.service import Service
+    from scripts.import_seed import import_seed
+
+    url = os.environ.get("LEAFLAB_TEST_APP_URL")
+    database = os.environ.get("LEAFLAB_TEST_DATABASE_URL")
+    if not url or not database:
+        pytest.skip("Set both isolated test URLs")
+    owner = Owner(UUID("213be940-e02a-4cad-89ab-8e34a25321b3"))
+    fixture = json.loads(Path("fixtures/synthetic/collection.json").read_text())
+    engine = engine_for(database)
+    import_seed(engine, owner, fixture, dry_run=False)
+    journal = Service(engine)
+    page.goto(url)
+    page.get_by_label("Email").fill(str(owner.id))
+    page.get_by_label("Password").fill("leaflab-test")
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    page.get_by_text("Retry or choose a future target", exact=True).click()
+    page.get_by_role("button", name="Calculate forecast").click()
+    expect(page.locator("#notice")).to_have_text("Forecast calculation finished")
+    expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
+    headline = page.locator(".forecast-value").first
+    assert "Unavailable" not in headline.inner_text()
+    expected = headline.inner_text()
+    before = journal.export_owner_data(owner)
+    page.get_by_text("Explore a scenario", exact=True).click()
+    page.get_by_label("Explore alternate endpoint and duration").check()
+    expect(
+        page.locator("#trajectory .legendtext").get_by_text(
+            "Explored scenario", exact=True
+        )
+    ).to_be_visible()
+    page.evaluate("""() => {
+        Shiny.setInputValue('scenario_length', 18.25, {priority: 'event'});
+        Shiny.setInputValue('scenario_duration', 28, {priority: 'event'});
+    }""")
+    page.wait_for_function("""() => document.getElementById('trajectory').data
+        ?.find(trace => trace.name === 'Explored scenario')?.y.at(-1) === 18.25""")
+    page.wait_for_function("""() => {
+      const trace = document.getElementById('velocity').data?.find(trace => trace.name === 'Scenario velocity');
+      if (!trace) return false;
+      const integral = trace.y.reduce((sum, rate, i) => sum + rate * trace.width[i], 0);
+      return Math.abs(integral - 13.125) < 1e-6;
+    }""")
+    page.get_by_text("Daily forecast", exact=True).click()
+    expect(
+        page.locator(".journal-table").get_by_text("18.25", exact=True).first
+    ).to_be_visible()
+    page.get_by_role("button", name="Reset to official").click()
+    expect(
+        page.locator("#trajectory .legendtext").get_by_text(
+            "Official projection", exact=True
+        )
+    ).to_be_visible()
+    expect(headline).to_have_text(expected)
+    assert before == journal.export_owner_data(owner)
+    page.get_by_role("tab", name="Settings").click()
+    link = page.get_by_role("link", name="Export full JSON")
+    expect(link).to_be_enabled()
+    export_url = urljoin(page.url, link.get_attribute("href"))
+    with page.expect_download() as download:
+        link.click()
+    path = tmp_path / "owner-export.json"
+    download.value.save_as(path)
+    exported = json.loads(path.read_text())
+    assert exported["schema_version"] == 1
+    assert {row["owner_id"] for row in exported["plants"]} == {str(owner.id)}
+    assert len(exported["measurements"]) == 16
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("button", name="Sign in")).to_be_visible()
+    expect(page.get_by_role("link", name="Export full JSON")).to_have_count(0)
+    denied = page.request.get(export_url)
+    assert denied.status == 401
+    engine.dispose()

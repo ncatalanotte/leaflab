@@ -1,0 +1,10 @@
+shiny
+plotly
+numpy
+scipy
+sqlalchemy
+psycopg[binary]
+alembic
+httpx
+python-dotenv
+pydantic

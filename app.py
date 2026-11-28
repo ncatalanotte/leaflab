@@ -229,6 +229,7 @@ def server(input, output, session):
             ui.navset_tab(
                 ui.nav_panel(
                     "Collection",
+                    ui.output_ui("plant_photos"),
                     ui.output_ui("collection"),
                     ui.tags.details(
                         ui.tags.summary("Add a plant"),
@@ -486,7 +487,6 @@ def server(input, output, session):
             )
         return ui.TagList(
             ui.h1("Collection"),
-            ui.output_ui("plant_photos"),
             ui.div(*cards, class_="cards")
             if cards
             else ui.p("Add a plant to start tracking its leaves."),

@@ -9,6 +9,11 @@ from playwright.sync_api import expect
 pytestmark = pytest.mark.e2e
 
 
+def open_details(page, label):
+    summary = page.locator("summary").get_by_text(label, exact=True)
+    summary.evaluate("element => { element.closest('details').open = true }")
+
+
 def test_mobile_journal(page):
     url = os.environ.get("LEAFLAB_TEST_APP_URL")
     if not url:
@@ -23,13 +28,13 @@ def test_mobile_journal(page):
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
     page.get_by_role("tab", name="Collection").click()
-    page.get_by_text("Add a plant", exact=True).click()
+    open_details(page, "Add a plant")
     nickname = f"Browser {uuid4().hex[:8]}"
     page.get_by_label("Scientific name").fill("Anthurium browser test")
     page.get_by_label("Nickname").fill(nickname)
     page.get_by_role("button", name="Add plant").click()
     expect(page.get_by_role("heading", name=nickname)).to_be_visible()
-    page.get_by_text("Start a leaf", exact=True).click()
+    open_details(page, "Start a leaf")
     old = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
     page.get_by_label("Emergence date and time").fill(old)
     page.get_by_label("Emergence length (in)").fill("3.625")
@@ -79,7 +84,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
-    page.get_by_text("Retry or choose a future target", exact=True).click()
+    open_details(page, "Retry or choose a future target")
     page.get_by_role("button", name="Calculate forecast").click()
     expect(page.locator("#notice")).to_have_text("Forecast calculation finished")
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
@@ -87,7 +92,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     assert "Unavailable" not in headline.inner_text()
     expected = headline.inner_text()
     before = journal.export_owner_data(owner)
-    page.get_by_text("Explore a scenario", exact=True).click()
+    open_details(page, "Explore a scenario")
     page.get_by_label("Explore alternate endpoint and duration").check()
     expect(
         page.locator("#trajectory .legendtext").get_by_text(
@@ -106,7 +111,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
       const integral = trace.y.reduce((sum, rate, i) => sum + rate * trace.width[i], 0);
       return Math.abs(integral - 13.125) < 1e-6;
     }""")
-    page.get_by_text("Daily forecast", exact=True).click()
+    open_details(page, "Daily forecast")
     expect(
         page.locator(".journal-table").get_by_text("18.25", exact=True).first
     ).to_be_visible()

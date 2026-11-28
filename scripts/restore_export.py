@@ -15,7 +15,10 @@ from leaflab.service import TABLES, json_data
 
 
 def restore_export(engine, owner, exported):
-    if exported.get("schema_version") != 1 or set(exported) | {"photos"} != {
+    if exported.get("schema_version") != 1 or set(exported) | {
+        "photos",
+        "research_choices",
+    } != {
         *TABLES,
         "schema_version",
     }:

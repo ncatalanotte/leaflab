@@ -16,6 +16,11 @@ class Config:
     owners: frozenset[UUID]
     timezone: str
     fake: bool
+    beta_enabled: bool = False
+    beta_signup: bool = False
+    beta_capacity: int = 20
+    captcha_site_key: str = ""
+    privacy_contact: str = ""
 
     @classmethod
     def load(cls):
@@ -47,6 +52,17 @@ class Config:
                 )
         timezone = env.get("DEFAULT_TIMEZONE", "America/Denver")
         ZoneInfo(timezone)
+        beta_enabled = env.get("LEAFLAB_BETA_ENABLED") == "1"
+        beta_signup = env.get("LEAFLAB_BETA_SIGNUP") == "1"
+        capacity = int(env.get("LEAFLAB_BETA_CAPACITY", "20"))
+        site_key = env.get("LEAFLAB_CAPTCHA_SITE_KEY", "")
+        if not 1 <= capacity <= 100:
+            raise RuntimeError("Beta capacity must be between 1 and 100")
+        privacy_contact = env.get("LEAFLAB_PRIVACY_CONTACT", "").strip()
+        if beta_signup and (not beta_enabled or not site_key or not privacy_contact):
+            raise RuntimeError(
+                "Beta signup requires beta mode, CAPTCHA and a privacy contact"
+            )
         return cls(
             database,
             auth_url,
@@ -57,4 +73,9 @@ class Config:
             ),
             timezone,
             fake,
+            beta_enabled,
+            beta_signup,
+            capacity,
+            site_key,
+            privacy_contact,
         )

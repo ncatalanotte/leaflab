@@ -174,3 +174,83 @@ def test_latest_photo_is_scoped_to_owner_and_plant(service):
     assert [row["id"] for row in images.gallery(owner, plant["id"])] == [latest, older]
     assert images.latest(other) == {}
     assert images.gallery(other, plant["id"]) == []
+
+
+def test_beta_capacity_and_research_scope(service):
+    from dataclasses import replace
+
+    from leaflab.beta import CONSENT_VERSION, Beta
+    from leaflab.config import Config
+
+    config = Config(
+        "",
+        "",
+        "",
+        frozenset(),
+        "America/Denver",
+        False,
+        beta_enabled=True,
+        beta_signup=True,
+        beta_capacity=2,
+    )
+    beta = Beta(service.engine, config)
+    first, second, third = Owner(uuid4()), Owner(uuid4()), Owner(uuid4())
+    assert beta.admits(first.id)
+    assert beta.admits(first.id)
+    assert beta.admits(second.id)
+    assert not beta.admits(third.id)
+    paused = Beta(service.engine, replace(config, beta_signup=False))
+    assert paused.admits(first.id)
+    assert not paused.admits(third.id)
+    assert beta.choice(first) is None
+    beta.choose(first, True)
+    assert beta.choice(first) == {"version": CONSENT_VERSION, "opted_in": True}
+    assert beta.choice(second) is None
+    beta.choose(first, False)
+    assert beta.choice(first)["opted_in"] is False
+
+
+def test_research_extract_uses_only_current_consent_and_structured_fields(service):
+    import os
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    from leaflab.beta import Beta
+    from scripts.export_research import export_rows
+    from scripts.purge_beta_owner import purge_rows
+
+    url = os.environ.get("MIGRATION_DATABASE_URL")
+    if not url:
+        pytest.skip("Migration test database is required")
+    admin = create_engine(make_url(url).set(drivername="postgresql+psycopg"))
+    first, second = Owner(uuid4()), Owner(uuid4())
+    for owner in (first, second):
+        plant = service.create_plant(
+            owner, species="Anthurium warocqueanum", nickname="Private label"
+        )
+        service.start_leaf(
+            owner,
+            plant["id"],
+            emergence=datetime.now(UTC) - timedelta(days=2),
+            initial="3.25",
+            notes="Private journal context",
+        )
+    beta = Beta(service.engine, None)
+    beta.choose(first, True)
+    with admin.connect() as conn:
+        extracted = list(export_rows(conn, b"local testing only" * 4))
+    assert len(extracted) == 1
+    assert extracted[0]["length_in"] == 3.25
+    assert extracted[0]["confirmed_final_in"] is None
+    assert (
+        not {"owner_id", "plant_id", "leaf_id", "notes", "nickname"}
+        & extracted[0].keys()
+    )
+    beta.choose(first, False)
+    with admin.begin() as conn:
+        assert list(export_rows(conn, b"local testing only" * 4)) == []
+        purge_rows(conn, first.id)
+    assert service.list_plants(first) == []
+    assert len(service.list_plants(second)) == 1
+    admin.dispose()

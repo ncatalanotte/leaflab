@@ -24,6 +24,7 @@ TABLES = (
     "forecast_points",
     "forecast_scores",
     "photos",
+    "research_choices",
 )
 DAY = timedelta(days=1)
 VERSION = "historical_blend_v1"

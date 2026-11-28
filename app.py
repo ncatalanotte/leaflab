@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from leaflab.auth import AuthError, Identity
+from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
 from leaflab.config import Config
 from leaflab.db import engine_for
 from leaflab.domain import DomainError, local_time
@@ -34,6 +35,7 @@ from leaflab.service import DAY, TABLES, Service, export_csv, json_data
 config = Config.load()
 service = Service(engine_for(config.database))
 photos = Photos(service.engine, config.auth_url, config.auth_key)
+beta = Beta(service.engine, config)
 app_ui = ui.page_fluid(
     HTMLDependency(
         "leaflab-plotly",
@@ -45,6 +47,13 @@ app_ui = ui.page_fluid(
     ui.tags.script(src="time-input.js", defer=True),
     ui.tags.script(src="charts.js", defer=True),
     ui.tags.script(src="collection.js", defer=True),
+    ui.tags.script(src="beta-auth.js", defer=True) if config.captcha_site_key else None,
+    ui.tags.script(
+        src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=leafLabTurnstileReady",
+        defer=True,
+    )
+    if config.captcha_site_key
+    else None,
     ui.tags.meta(name="viewport", content="width=device-width, initial-scale=1"),
     ui.tags.header(
         ui.div(
@@ -62,7 +71,8 @@ app_ui = ui.page_fluid(
 
 
 def server(input, output, session):
-    identity = Identity(config)
+    identity = Identity(config, beta.admits)
+    pending_code = reactive.value(None)
     signed_in = reactive.value(False)
     revision = reactive.value(0)
     request = reactive.value(uuid4())
@@ -185,24 +195,114 @@ def server(input, output, session):
 
     @reactive.effect
     @reactive.event(input.login)
-    def sign_in():
+    async def sign_in():
         scope = session.http_conn.scope
         peer = (scope.get("client") or ("",))[0]
         try:
-            identity.login(input.email().strip(), input.password(), peer)
+            captcha = input.auth_captcha() if "auth_captcha" in input else None
+            identity.login(input.email().strip(), input.password(), peer, captcha)
         except AuthError:
             set_notice("Sign-in failed")
+        except SQLAlchemyError:
+            identity.logout()
+            set_notice("Sign-in is temporarily unavailable.")
         else:
             signed_in.set(True)
             set_notice("")
         finally:
             ui.update_text("password", value="")
+            if config.captcha_site_key:
+                await session.send_custom_message("leaflab.resetCaptcha", {})
+
+    async def request_account_code(is_signup):
+        if (
+            signed_in()
+            or not config.beta_enabled
+            or (is_signup and not config.beta_signup)
+        ):
+            return
+        email = input.email().strip()
+        password = input.signup_password() if is_signup else None
+        if not email or "@" not in email:
+            set_notice("Enter your email address above.")
+            return
+        if password is not None and not 12 <= len(password.encode()) <= 72:
+            set_notice("Choose a password between 12 and 72 bytes.")
+            return
+        try:
+            captcha = input.auth_captcha() if "auth_captcha" in input else None
+            identity.request_code(email, captcha, password)
+        except AuthError as error:
+            set_notice(str(error))
+        else:
+            pending_code.set((email, is_signup))
+            set_notice("Enter the code from your email if it arrives.")
+        finally:
+            if is_signup:
+                ui.update_text("signup_password", value="")
+            if config.captcha_site_key:
+                await session.send_custom_message("leaflab.resetCaptcha", {})
+
+    @reactive.effect
+    @reactive.event(input.create_account)
+    async def create_account():
+        await request_account_code(True)
+
+    @reactive.effect
+    @reactive.event(input.recover_account)
+    async def recover_account():
+        await request_account_code(False)
+
+    @render.ui
+    def account_code_form():
+        pending = pending_code.get()
+        if not pending or signed_in():
+            return None
+        email, is_signup = pending
+        return ui.TagList(
+            ui.p("Code requested for ", email),
+            ui.input_text("account_code", "Email code"),
+            ui.input_password("reset_password", "New password")
+            if not is_signup
+            else None,
+            ui.input_action_button("confirm_account", "Verify code", class_="primary"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.confirm_account)
+    def confirm_account():
+        pending = pending_code.get()
+        if signed_in() or not pending:
+            return
+        email, is_signup = pending
+        code = input.account_code().strip()
+        if not code.isascii() or not code.isdigit() or not 6 <= len(code) <= 10:
+            set_notice("Enter the numeric code from your email.")
+            return
+        password = input.reset_password() if not is_signup else None
+        if password is not None and not 12 <= len(password.encode()) <= 72:
+            set_notice("Choose a password between 12 and 72 bytes.")
+            return
+        try:
+            identity.confirm_code(email, code, password)
+        except AuthError as error:
+            set_notice(str(error))
+        except SQLAlchemyError:
+            identity.logout()
+            set_notice(
+                "Account setup is temporarily unavailable. Try signing in again."
+            )
+        else:
+            pending_code.set(None)
+            signed_in.set(True)
+            set_notice("Signed in.")
 
     @reactive.effect
     @reactive.event(input.logout)
     def sign_out():
         identity.logout()
         signed_in.set(False)
+        pending_code.set(None)
         plant_choice.set("")
         leaf_choice.set("")
         request.set(uuid4())
@@ -218,7 +318,34 @@ def server(input, output, session):
                 ui.p("Sign in to track leaf expansion and review your forecasts."),
                 ui.input_text("email", "Email", placeholder="you@example.com"),
                 ui.input_password("password", "Password"),
+                ui.div(id="auth_challenge", data_sitekey=config.captcha_site_key)
+                if config.captcha_site_key
+                else None,
                 ui.input_action_button("login", "Sign in", class_="primary"),
+                ui.tags.details(
+                    ui.tags.summary("Create a beta account"),
+                    ui.p(
+                        "Your journal and photos are private. Model training is optional. "
+                        "For account deletion or privacy questions, contact ",
+                        config.privacy_contact,
+                        ".",
+                    ),
+                    ui.p(
+                        "Enter your email above and choose a password of at least 12 characters."
+                    ),
+                    ui.input_password("signup_password", "Choose a password"),
+                    ui.input_action_button("create_account", "Send signup code"),
+                )
+                if config.beta_signup
+                else None,
+                ui.tags.details(
+                    ui.tags.summary("Forgot password"),
+                    ui.p("Enter your email above to request a recovery code."),
+                    ui.input_action_button("recover_account", "Send reset code"),
+                )
+                if config.beta_enabled
+                else None,
+                ui.output_ui("account_code_form") if config.beta_enabled else None,
                 class_="login-panel panel",
             )
         return ui.TagList(
@@ -374,8 +501,16 @@ def server(input, output, session):
                 ui.nav_panel(
                     "Settings",
                     ui.output_ui("settings_form"),
+                    ui.output_ui("research_form") if config.beta_enabled else None,
                     ui.download_button("download_json", "Export full JSON"),
                     ui.download_button("download_zip", "Export CSV tables"),
+                    ui.p(
+                        "For account deletion or privacy questions, contact ",
+                        config.privacy_contact,
+                        ".",
+                    )
+                    if config.beta_enabled and config.privacy_contact
+                    else None,
                 ),
                 id="navigation",
                 selected="Dashboard",
@@ -954,6 +1089,33 @@ def server(input, output, session):
             ),
             "Care event saved",
         )
+
+    @render.ui
+    def research_form():
+        if not signed_in() or not config.beta_enabled:
+            return None
+        revision.get()
+        choice = beta.choice(identity.owner())
+        opted_in = bool(
+            choice and choice["version"] == CONSENT_VERSION and choice["opted_in"]
+        )
+        return ui.tags.details(
+            ui.tags.summary("Contribute to growth research"),
+            ui.p(CONSENT_TEXT),
+            ui.input_checkbox(
+                "research_opt_in", "Contribute my measurements", value=opted_in
+            ),
+            ui.input_action_button("research_save", "Save research preference"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.research_save)
+    def save_research_choice():
+        if config.beta_enabled and signed_in():
+            action(
+                lambda owner: beta.choose(owner, input.research_opt_in()),
+                "Research preference saved.",
+            )
 
     @render.ui
     def settings_form():

@@ -66,7 +66,7 @@ def test_mobile_journal(page):
     expect(
         page.get_by_role("heading", name="Next measurement", exact=True)
     ).to_be_visible()
-    expect(page.get_by_text("4.12 in", exact=True)).to_be_visible()
+    expect(page.locator(".current-reading .forecast-value")).to_have_text("4.12 in")
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width": 1440, "height": 900})
@@ -105,7 +105,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_role("button", name="Calculate forecast").click()
     expect(page.locator("#notice")).to_have_text("Forecast calculation finished")
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
-    headline = page.locator(".forecast-value").first
+    headline = page.locator(".forecast-projection .forecast-value")
     assert "Unavailable" not in headline.inner_text()
     expected = headline.inner_text()
     before = journal.export_owner_data(owner)

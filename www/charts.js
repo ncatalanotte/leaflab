@@ -41,9 +41,12 @@
   window.addEventListener("resize", paint);
 
   new MutationObserver((changes) => {
-    if (changes.some(({ addedNodes }) => Array.from(addedNodes).some((node) =>
-      node.nodeType === Node.ELEMENT_NODE &&
-      (ids.includes(node.id) || node.querySelector("#trajectory, #velocity"))
-    ))) paint();
+    if (changes.some(({ target, addedNodes }) =>
+      target.id === "dashboard" ||
+      Array.from(addedNodes).some((node) =>
+        node.nodeType === Node.ELEMENT_NODE &&
+        (ids.includes(node.id) || node.querySelector("#trajectory, #velocity"))
+      )
+    )) paint();
   }).observe(document.body, { childList: true, subtree: true });
 })();

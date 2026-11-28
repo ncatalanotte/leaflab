@@ -62,6 +62,7 @@ app_ui = ui.page_fluid(
             class_="brand",
         ),
         ui.span("Anthurium growth journal", class_="tagline"),
+        class_="masthead",
     ),
     ui.tags.main(
         ui.output_ui("shell"), ui.output_text("notice", inline=True), class_="workspace"
@@ -312,10 +313,12 @@ def server(input, output, session):
     @render.ui
     def shell():
         if not signed_in():
-            return ui.div(
-                ui.div("PRIVATE COLLECTION", class_="eyebrow"),
+            form = ui.div(
                 ui.h1("Your growing records"),
-                ui.p("Sign in to track leaf expansion and review your forecasts."),
+                ui.p(
+                    "Sign in to track leaf expansion and review your forecasts.",
+                    class_="login-description",
+                ),
                 ui.input_text("email", "Email", placeholder="you@example.com"),
                 ui.input_password("password", "Password"),
                 ui.div(id="auth_challenge", data_sitekey=config.captcha_site_key)
@@ -346,7 +349,24 @@ def server(input, output, session):
                 if config.beta_enabled
                 else None,
                 ui.output_ui("account_code_form") if config.beta_enabled else None,
-                class_="login-panel panel",
+                class_="login-panel",
+            )
+            return ui.div(
+                ui.tags.figure(
+                    ui.tags.img(
+                        src="leaflab-botanical.webp",
+                        alt="Silvery veins on a velvet Anthurium leaf",
+                        width="960",
+                        height="1200",
+                        fetchpriority="high",
+                    ),
+                    ui.tags.figcaption(
+                        ui.tags.em("Anthurium crystallinum"), " · Botanical study"
+                    ),
+                    class_="login-image",
+                ),
+                form,
+                class_="login-layout",
             )
         return ui.TagList(
             ui.div(
@@ -481,25 +501,43 @@ def server(input, output, session):
                 ui.nav_panel(
                     "Dashboard",
                     ui.output_ui("dashboard"),
-                    ui.output_ui("archive_picker"),
-                    ui.output_ui("chart_controls"),
                     ui.div(
-                        id="trajectory",
-                        class_="leaf-chart",
-                        aria_label="Leaf growth trajectory",
+                        ui.tags.section(
+                            ui.div(
+                                ui.h2("Growth trajectory"),
+                                ui.output_ui("archive_picker"),
+                                class_="chart-heading",
+                            ),
+                            ui.output_ui("chart_controls"),
+                            ui.div(
+                                id="trajectory",
+                                class_="leaf-chart",
+                                aria_label="Leaf growth trajectory",
+                            ),
+                            class_="analysis-panel",
+                        ),
+                        ui.tags.section(
+                            ui.div(ui.h2("Growth velocity"), class_="chart-heading"),
+                            ui.div(
+                                id="velocity",
+                                class_="leaf-chart",
+                                aria_label="Leaf growth velocity",
+                            ),
+                            class_="analysis-panel",
+                        ),
+                        class_="chart-grid",
                     ),
-                    ui.div(
-                        id="velocity",
-                        class_="leaf-chart",
-                        aria_label="Leaf growth velocity",
-                    ),
+                    ui.output_ui("growth_metrics"),
                     ui.output_ui("details"),
                     value="Dashboard",
                 ),
-                ui.nav_panel("Log", ui.output_ui("measurement")),
+                ui.nav_panel(
+                    "Log", ui.div(ui.output_ui("measurement"), class_="journal-form")
+                ),
                 ui.nav_panel("History", ui.output_ui("history")),
                 ui.nav_panel(
                     "Settings",
+                    ui.h1("Settings"),
                     ui.output_ui("settings_form"),
                     ui.output_ui("research_form") if config.beta_enabled else None,
                     ui.download_button("download_json", "Export full JSON"),
@@ -707,20 +745,44 @@ def server(input, output, session):
                     )
                     if plant["id"] in covers
                     else None,
-                    ui.h3(plant["nickname"]),
-                    ui.p(ui.tags.em(plant["species"])),
-                    ui.p(f"Leaf {active['number']}" if active else "No active leaf"),
-                    ui.p(
-                        fmt(latest["length_in"], " in"),
-                        " · ",
-                        date(latest["observed_at"], zone()),
-                    )
-                    if latest
-                    else None,
-                    ui.p("Final forecast ", fmt(current["endpoint"], " in"))
-                    if current
-                    else None,
-                    class_="panel",
+                    ui.div(
+                        ui.div(
+                            ui.h3(plant["nickname"]),
+                            ui.p(ui.tags.em(plant["species"]), class_="plant-species"),
+                            class_="specimen-heading",
+                        ),
+                        ui.div(
+                            ui.span(
+                                f"Leaf {active['number']} · Expanding"
+                                if active
+                                else "No active leaf",
+                                class_="plant-phase",
+                            ),
+                            ui.div(
+                                ui.tags.strong(fmt(latest["length_in"], " in")),
+                                ui.span("Latest reading"),
+                                class_="card-reading",
+                            )
+                            if latest
+                            else None,
+                            ui.p(
+                                date(latest["observed_at"], zone()),
+                                class_="reading-date",
+                            )
+                            if latest
+                            else None,
+                            ui.div(
+                                ui.span("Final forecast"),
+                                ui.tags.strong(fmt(current["endpoint"], " in")),
+                                class_="card-forecast",
+                            )
+                            if current
+                            else None,
+                            class_="specimen-records",
+                        ),
+                        class_="specimen-body",
+                    ),
+                    class_="specimen-card",
                 )
             )
         return ui.TagList(
@@ -1190,21 +1252,24 @@ def server(input, output, session):
         if len(options) > 1:
             return ui.input_select("archive_forecast", "Forecast snapshot", options)
 
-    @render.ui
-    def dashboard():
+    @reactive.calc
+    def dashboard_sections():
         if not signed_in():
-            return None
+            return None, None
         try:
             identity.owner()
             data = dashboard_data()
         except (AuthError, SQLAlchemyError):
-            return ui.p("Dashboard unavailable. Reconnect or sign in again.")
+            return ui.p(
+                "Dashboard unavailable. Reconnect or sign in again.",
+                class_="dashboard-empty",
+            ), None
         if not data:
             return ui.div(
                 ui.h1("Growth dashboard"),
                 ui.p("Add a plant and start a leaf from Collection."),
-                class_="panel",
-            )
+                class_="panel dashboard-empty",
+            ), None
         origin, initial, observed = elapsed(data)
         latest = observed[-1] if observed else None
         current = data["current"] or {}
@@ -1251,8 +1316,45 @@ def server(input, output, session):
             for a in data["actual"][:-1]
             for b in data["actual"][-1:]
         )
-        return ui.TagList(
+        specimen = next(
+            (item for item in plants() if str(item["id"]) == selected_plant()), None
+        )
+        overview = ui.TagList(
             ui.div(
+                ui.div(
+                    ui.h1("Growth dashboard"),
+                    ui.p(
+                        specimen["nickname"],
+                        " · ",
+                        ui.tags.em(specimen["species"]),
+                        class_="specimen-context",
+                    )
+                    if specimen
+                    else None,
+                ),
+                ui.div(
+                    f"Leaf {data['leaf']['number']} · {data['leaf']['status'].replace('_', ' ').capitalize()}",
+                    class_="phase-label",
+                ),
+                class_="page-heading",
+            ),
+            ui.div(
+                ui.tags.article(
+                    ui.h2("Current length"),
+                    ui.div(
+                        fmt(latest["length"], " in") if latest else "—",
+                        class_="forecast-value",
+                    ),
+                    ui.p(
+                        date(data["actual"][-1]["observed_at"], zone())
+                        if latest
+                        else "No observations"
+                    ),
+                    ui.p(f"Day {latest['day']:.3f} · {data['actual'][-1]['precision']}")
+                    if latest
+                    else None,
+                    class_="forecast current-reading",
+                ),
                 ui.tags.article(
                     ui.h2("Projected final blade length"),
                     archive_note,
@@ -1281,7 +1383,7 @@ def server(input, output, session):
                     ui.p("Projected multiplier ", fmt(float(official) / initial, "×"))
                     if initial and official
                     else None,
-                    class_="forecast panel",
+                    class_="forecast forecast-projection",
                 ),
                 ui.tags.article(
                     ui.h2("Next measurement"),
@@ -1297,21 +1399,14 @@ def server(input, output, session):
                     ui.p("Strict +24h from latest ", fmt(diagnostic["plus_24"], " in"))
                     if diagnostic.get("plus_24") is not None
                     else None,
-                    class_="forecast panel",
+                    class_="forecast forecast-next",
                 ),
                 class_="headlines",
             ),
+        )
+        metrics_view = ui.TagList(
             ui.div(
-                ui.span("CURRENT LENGTH", class_="eyebrow"),
-                ui.tags.strong(fmt(latest["length"], " in") if latest else "—"),
-                ui.p(
-                    date(data["actual"][-1]["observed_at"], zone())
-                    if latest
-                    else "No observations",
-                    f" · Day {latest['day']:.3f} · {data['actual'][-1]['precision']}"
-                    if latest
-                    else "",
-                ),
+                ui.h2("Growth metrics"),
                 ui.div(
                     *[
                         ui.div(ui.span(label), ui.tags.strong(value))
@@ -1382,15 +1477,24 @@ def server(input, output, session):
                 )
                 if stable_hint and data["leaf"]["status"] == "expanding"
                 else None,
-                class_="panel",
+                class_="panel metrics-panel",
             ),
             ui.tags.details(
                 ui.tags.summary("Retry or choose a future target"),
                 datetime_field("next_target", "Future local target (optional)"),
                 ui.input_action_button("retry", "Calculate forecast"),
             ),
-            ui.h2("Growth trajectory"),
         )
+
+        return overview, metrics_view
+
+    @render.ui
+    def dashboard():
+        return dashboard_sections()[0]
+
+    @render.ui
+    def growth_metrics():
+        return dashboard_sections()[1]
 
     @render.ui
     def chart_controls():

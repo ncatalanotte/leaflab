@@ -9,9 +9,9 @@ from .model import metrics
 from .service import DAY
 
 COLORS = {
-    "official": "#8454b3",
-    "baseline_constant": "#307aa2",
-    "baseline_square": "#9b620e",
+    "official": "#6b527f",
+    "baseline_constant": "#376c8a",
+    "baseline_square": "#966529",
 }
 LABELS = {
     "official": "Official projection",
@@ -121,17 +121,19 @@ def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False
         template="plotly_white",
         autosize=True,
         height=365,
-        margin=dict(l=48, r=15, t=16, b=58),
-        legend=dict(orientation="h", y=-0.26),
+        margin=dict(l=53, r=20, t=24, b=60),
+        legend=dict(orientation="h", y=-0.27, font=dict(size=11)),
         xaxis_title="Elapsed day",
         yaxis_title="Inches per day"
         if velocity
         else "Length ÷ emergence length"
         if normalize
         else "Blade length (in)",
-        font=dict(family="system-ui", color="#23443b"),
-        paper_bgcolor="#fffdf8",
-        plot_bgcolor="#fffdf8",
+        font=dict(family="DM Sans, system-ui", color="#475348", size=12),
+        paper_bgcolor="#fffefa",
+        plot_bgcolor="#fffefa",
+        xaxis=dict(gridcolor="#e9ece4", zerolinecolor="#d9dfd4"),
+        yaxis=dict(gridcolor="#e9ece4", zerolinecolor="#d9dfd4"),
         dragmode="pan",
     )
     origin, initial, observed = elapsed(data)
@@ -187,14 +189,14 @@ def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False
                 for i, entry in enumerate(observed[1:], start=1)
             ],
             "Observed intervals",
-            "#3a8d65",
+            "#579174",
         )
     else:
         trace(
             actual_x,
             actual_y,
             "Actual observations",
-            "#2f7a53",
+            "#276649",
             mode="lines+markers",
             hover=actual_info,
         )

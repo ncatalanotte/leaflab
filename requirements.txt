@@ -68,6 +68,12 @@ packaging==26.4
     #   htmltools
     #   plotly
     #   shiny
+pillow==13.0.0
+    # via
+    #   -r requirements.in
+    #   pillow-heif
+pillow-heif==1.9.0
+    # via -r requirements.in
 platformdirs==4.14.9
     # via shiny
 plotly==7.2.0

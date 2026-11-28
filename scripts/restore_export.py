@@ -15,7 +15,7 @@ from leaflab.service import TABLES, json_data
 
 
 def restore_export(engine, owner, exported):
-    if exported.get("schema_version") != 1 or set(exported) != {
+    if exported.get("schema_version") != 1 or set(exported) | {"photos"} != {
         *TABLES,
         "schema_version",
     }:
@@ -33,7 +33,7 @@ def restore_export(engine, owner, exported):
                 {"o": owner.id},
             ).scalar_one():
                 raise ValueError("Restore requires an empty destination owner")
-            records = exported[table]
+            records = exported.get(table, [])
             if table in {"measurements", "forecast_scores"}:
                 records = sorted(
                     records,
@@ -54,7 +54,7 @@ def restore_export(engine, owner, exported):
                         for field, value in record.items()
                     },
                 )
-    return {table: len(exported[table]) for table in TABLES}
+    return {table: len(exported.get(table, [])) for table in TABLES}
 
 
 def main():

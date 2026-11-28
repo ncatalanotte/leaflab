@@ -1,7 +1,7 @@
 import json
 from datetime import date as calendar_date
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
 import plotly
@@ -9,12 +9,14 @@ from htmltools import HTMLDependency
 from shiny import App, reactive, render, ui
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
+from starlette.responses import Response
 
 from leaflab.auth import AuthError, Identity
 from leaflab.config import Config
 from leaflab.db import engine_for
 from leaflab.domain import DomainError, local_time
 from leaflab.model import curve, metrics
+from leaflab.photos import Photos
 from leaflab.presentation import (
     comparison_curves,
     date,
@@ -31,6 +33,7 @@ from leaflab.service import DAY, TABLES, Service, export_csv, json_data
 
 config = Config.load()
 service = Service(engine_for(config.database))
+photos = Photos(service.engine, config.auth_url, config.auth_key)
 app_ui = ui.page_fluid(
     HTMLDependency(
         "leaflab-plotly",
@@ -325,12 +328,127 @@ def server(input, output, session):
         except (SQLAlchemyError, AuthError):
             set_notice("Collection unavailable. Check the connection or sign in again.")
 
+    def serve_photo(request):
+        try:
+            owner = identity.owner()
+        except AuthError:
+            return Response(status_code=401, headers={"Cache-Control": "no-store"})
+        try:
+            photo = UUID(request.query_params["id"])
+            content = (
+                photos.get(
+                    owner,
+                    identity.tokens["access_token"],
+                    photo,
+                    request.query_params.get("size") != "full",
+                )
+                if identity.tokens
+                else None
+            )
+        except (ValueError, KeyError, SQLAlchemyError):
+            content = None
+        return Response(
+            content,
+            status_code=200 if content else 404,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    photo_route = session.dynamic_route("photo", serve_photo)
+
+    def photo_image(photo, fallback):
+        return ui.tags.a(
+            ui.tags.img(
+                src=f"{photo_route}&id={photo['id']}",
+                alt=photo["caption"] or fallback,
+                loading="lazy",
+                class_="plant-photo",
+            ),
+            href=f"{photo_route}&id={photo['id']}&size=full",
+            target="_blank",
+            rel="noopener noreferrer",
+        )
+
+    @render.ui
+    def plant_photos():
+        if not signed_in() or not config.auth_url or not selected_plant():
+            return None
+        owner = identity.owner()
+        plant = next(item for item in plants() if str(item["id"]) == selected_plant())
+        leaf = selected_leaf()
+        choices = {"": "No measurement"}
+        if leaf:
+            choices.update(
+                {
+                    str(row["id"]): date(row["observed_at"], zone())
+                    for row in service.get_active_measurements(owner, leaf)
+                }
+            )
+        gallery = photos.gallery(owner, plant["id"])
+        return ui.tags.details(
+            ui.tags.summary(f"Photos for {plant['nickname']}"),
+            ui.input_file(
+                "photo_file", "Choose a photo", accept=["image/*", ".heic", ".heif"]
+            ),
+            ui.input_text("photo_caption", "Caption (optional)"),
+            ui.input_checkbox("photo_leaf", "Attach to selected leaf")
+            if leaf
+            else None,
+            ui.input_select(
+                "photo_measurement", "Attach to a measurement (optional)", choices
+            )
+            if leaf
+            else None,
+            ui.input_action_button("upload_photo", "Upload photo", class_="primary"),
+            ui.div(
+                *(
+                    ui.tags.figure(
+                        photo_image(item, f"Photo of {plant['nickname']}"),
+                        ui.tags.figcaption(
+                            item["caption"] or date(item["created_at"], zone())
+                        ),
+                    )
+                    for item in gallery
+                ),
+                class_="photos-gallery",
+            )
+            if gallery
+            else None,
+        )
+
+    @reactive.effect
+    @reactive.event(input.upload_photo)
+    def upload_photo():
+        def operation(owner):
+            files = input.photo_file()
+            if not files or not selected_plant():
+                raise DomainError("Choose a plant and a photo first.")
+            if not identity.tokens:
+                raise AuthError("Sign in to continue")
+            leaf = selected_leaf()
+            measurement = input.photo_measurement() if leaf else None
+            photos.add(
+                owner,
+                identity.tokens["access_token"],
+                selected_plant(),
+                files[0]["datapath"],
+                input.photo_caption(),
+                leaf=leaf if leaf and (measurement or input.photo_leaf()) else None,
+                measurement=measurement or None,
+            )
+
+        action(operation, "Photo uploaded")
+
     @render.ui
     def collection():
         if not signed_in():
             return None
         cards = []
         owner = identity.owner()
+        covers = photos.latest(owner) if config.auth_url else {}
         for plant in plants():
             active = next(
                 (
@@ -345,6 +463,11 @@ def server(input, output, session):
             current = data["current"] if data else None
             cards.append(
                 ui.tags.article(
+                    photo_image(
+                        covers[plant["id"]], f"Latest photo of {plant['nickname']}"
+                    )
+                    if plant["id"] in covers
+                    else None,
                     ui.h3(plant["nickname"]),
                     ui.p(ui.tags.em(plant["species"])),
                     ui.p(f"Leaf {active['number']}" if active else "No active leaf"),
@@ -363,6 +486,7 @@ def server(input, output, session):
             )
         return ui.TagList(
             ui.h1("Collection"),
+            ui.output_ui("plant_photos"),
             ui.div(*cards, class_="cards")
             if cards
             else ui.p("Add a plant to start tracking its leaves."),

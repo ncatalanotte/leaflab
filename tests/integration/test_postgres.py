@@ -154,3 +154,23 @@ def test_forecast_failure_does_not_rollback_measurement(service, monkeypatch):
     retried = service.run_forecast(owner, leaf, "America/Denver")
     assert service.run_forecast(owner, leaf, "America/Denver")["id"] == retried["id"]
     assert service.save_measurement(owner, leaf, **payload)["id"] == measurement["id"]
+
+
+def test_latest_photo_is_scoped_to_owner_and_plant(service):
+    from leaflab.db import insert
+    from leaflab.photos import Photos
+
+    owner, other = Owner(uuid4()), Owner(uuid4())
+    plant = service.create_plant(owner, species="A. test", nickname="Photo plant")
+    second = service.create_plant(owner, species="A. test", nickname="Second plant")
+    images = Photos(service.engine, "", "")
+    older, latest, independent = uuid4(), uuid4(), uuid4()
+    with transaction(service.engine, owner) as conn:
+        for photo, item in [(older, plant), (latest, plant), (independent, second)]:
+            insert(conn, "photos", id=photo, owner_id=owner.id, plant_id=item["id"])
+    covers = images.latest(owner)
+    assert covers[plant["id"]]["id"] == latest
+    assert covers[second["id"]]["id"] == independent
+    assert [row["id"] for row in images.gallery(owner, plant["id"])] == [latest, older]
+    assert images.latest(other) == {}
+    assert images.gallery(other, plant["id"]) == []

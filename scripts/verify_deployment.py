@@ -35,7 +35,7 @@ def main():
             ON c.relnamespace=n.oid WHERE n.nspname='leaflab' AND c.relrowsecurity
             AND c.relforcerowsecurity""")
         ).scalar_one()
-        assert secured == 9
+        assert secured == 10
     owner = Owner(uuid4())
     with transaction(engine, owner) as conn:
         assert (

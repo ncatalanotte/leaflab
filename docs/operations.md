@@ -7,3 +7,9 @@ To rehearse recovery, create an isolated fresh PostgreSQL database, migrate it, 
 For database-wide disaster recovery, use an appropriately authorized logical `pg_dump` of the LeafLab schema or the provider-supported Supabase backup flow. Keep a restore rehearsal separate from production. Apply migrations first if using a data-only dump and restore under a privileged operator role. Provision runtime role grants separately. Record the database and Alembic versions with the backup. Auth identities and operator secrets require separate recovery. The initial migration is reversed by restoring a verified pre-change backup. [Supabase backup guidance](https://supabase.com/docs/guides/platform/backups)
 
 If a provider suspends a project, resume the existing project from its dashboard, check Auth and runtime TLS, then retry the write in the original session. When an observation was saved and a forecast failed, retry the forecast from Dashboard. Check deployed compute usage in the Posit account and record unexpected failures without including row data or credentials in logs.
+
+## Plant photos
+
+The private `leaflab-photos` bucket contains one processed JPEG and one thumbnail for each photo. Object paths use the owner UUID and photo UUID that are in the database export. Back up these objects separately and restore them under the original keys. The Collection cover sorts by upload time, independent of when the picture was taken. The app strips embedded metadata and caps images at 2,048 pixels on the longest side.
+
+For hosted setup, create a private Supabase Storage bucket named `leaflab-photos` with a JPEG MIME restriction and an 8 MB limit. Migration 0002 creates the owner policies when applied to Supabase. The app uses the signed-in owner's existing Supabase token on the server. No AWS or service-role key is needed at runtime.

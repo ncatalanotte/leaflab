@@ -8,3 +8,5 @@ alembic
 httpx
 python-dotenv
 pydantic
+Pillow
+pillow-heif

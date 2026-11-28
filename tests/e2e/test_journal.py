@@ -10,8 +10,20 @@ pytestmark = pytest.mark.e2e
 
 
 def open_details(page, label):
-    summary = page.locator("summary").get_by_text(label, exact=True)
-    summary.evaluate("element => { element.closest('details').open = true }")
+    page.locator("summary").get_by_text(label, exact=True).wait_for()
+    page.evaluate(
+        """label => {
+        // Reactive outputs can replace a disclosure during the same Shiny flush.
+        const open = () => {
+            const summary = Array.from(document.querySelectorAll('summary'))
+                .find(node => node.textContent.trim() === label);
+            if (summary) summary.parentElement.open = true;
+        };
+        open();
+        new MutationObserver(open).observe(document.body, {childList: true, subtree: true});
+    }""",
+        label,
+    )
 
 
 def test_mobile_journal(page):

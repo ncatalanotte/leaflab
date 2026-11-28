@@ -44,6 +44,7 @@ app_ui = ui.page_fluid(
     ui.tags.link(rel="stylesheet", href="styles.css"),
     ui.tags.script(src="time-input.js", defer=True),
     ui.tags.script(src="charts.js", defer=True),
+    ui.tags.script(src="collection.js", defer=True),
     ui.tags.meta(name="viewport", content="width=device-width, initial-scale=1"),
     ui.tags.header(
         ui.div(
@@ -233,8 +234,35 @@ def server(input, output, session):
             ui.navset_tab(
                 ui.nav_panel(
                     "Collection",
+                    ui.div(
+                        ui.h1("Collection"),
+                        ui.tags.details(
+                            ui.tags.summary("Add", class_="btn primary"),
+                            ui.input_action_button(
+                                "add_measurement",
+                                "Measurement",
+                                class_="collection-option",
+                            ),
+                            ui.tags.button(
+                                "Plant",
+                                type="button",
+                                class_="btn collection-option",
+                                data_collection_form="collection_plant",
+                            ),
+                            ui.tags.button(
+                                "Photo",
+                                type="button",
+                                class_="btn collection-option",
+                                data_collection_form="collection_photo",
+                            )
+                            if config.auth_url
+                            else None,
+                            id="collection_add",
+                        ),
+                        class_="collection-heading",
+                    ),
                     ui.tags.details(
-                        ui.tags.summary("Plant photos"),
+                        ui.tags.summary("Add a photo"),
                         ui.input_select(
                             "photo_plant", "Photo plant", {"": "Choose a plant"}
                         ),
@@ -255,7 +283,8 @@ def server(input, output, session):
                         ui.input_action_button(
                             "upload_photo", "Upload photo", class_="primary"
                         ),
-                        ui.output_ui("plant_photos"),
+                        id="collection_photo",
+                        hidden=True,
                     )
                     if config.auth_url
                     else None,
@@ -272,7 +301,15 @@ def server(input, output, session):
                         ui.input_action_button(
                             "create_plant", "Add plant", class_="primary"
                         ),
+                        id="collection_plant",
+                        hidden=True,
                     ),
+                    ui.tags.details(
+                        ui.tags.summary("Photo gallery for selected plant"),
+                        ui.output_ui("plant_photos"),
+                    )
+                    if config.auth_url
+                    else None,
                     ui.tags.details(
                         ui.tags.summary("Start a leaf"),
                         ui.p(
@@ -448,12 +485,10 @@ def server(input, output, session):
 
     @render.ui
     def plant_photos():
-        if not signed_in() or not config.auth_url or not input.photo_plant():
+        if not signed_in() or not config.auth_url or not selected_plant():
             return None
         owner = identity.owner()
-        plant = next(
-            item for item in plants() if str(item["id"]) == input.photo_plant()
-        )
+        plant = next(item for item in plants() if str(item["id"]) == selected_plant())
         gallery = photos.gallery(owner, plant["id"])
         return (
             ui.div(
@@ -543,11 +578,16 @@ def server(input, output, session):
                 )
             )
         return ui.TagList(
-            ui.h1("Collection"),
             ui.div(*cards, class_="cards")
             if cards
             else ui.p("Add a plant to start tracking its leaves."),
         )
+
+    @reactive.effect
+    @reactive.event(input.add_measurement)
+    def go_to_measurement():
+        if signed_in():
+            ui.update_navset("navigation", selected="Log")
 
     @reactive.effect
     @reactive.event(input.create_plant)

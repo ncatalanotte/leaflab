@@ -238,25 +238,34 @@ def server(input, output, session):
                         ui.h1("Collection"),
                         ui.tags.details(
                             ui.tags.summary("Add", class_="btn primary"),
-                            ui.input_action_button(
-                                "add_measurement",
-                                "Measurement",
-                                class_="collection-option",
+                            ui.div(
+                                ui.input_action_button(
+                                    "add_measurement",
+                                    "Measurement",
+                                    class_="collection-option",
+                                ),
+                                ui.tags.button(
+                                    "Plant",
+                                    type="button",
+                                    class_="btn collection-option",
+                                    data_collection_form="collection_plant",
+                                ),
+                                ui.tags.button(
+                                    "New leaf",
+                                    type="button",
+                                    class_="btn collection-option",
+                                    data_collection_form="collection_leaf",
+                                ),
+                                ui.tags.button(
+                                    "Photo",
+                                    type="button",
+                                    class_="btn collection-option",
+                                    data_collection_form="collection_photo",
+                                )
+                                if config.auth_url
+                                else None,
+                                class_="collection-options",
                             ),
-                            ui.tags.button(
-                                "Plant",
-                                type="button",
-                                class_="btn collection-option",
-                                data_collection_form="collection_plant",
-                            ),
-                            ui.tags.button(
-                                "Photo",
-                                type="button",
-                                class_="btn collection-option",
-                                data_collection_form="collection_photo",
-                            )
-                            if config.auth_url
-                            else None,
                             id="collection_add",
                         ),
                         class_="collection-heading",
@@ -288,28 +297,6 @@ def server(input, output, session):
                     )
                     if config.auth_url
                     else None,
-                    ui.output_ui("collection"),
-                    ui.tags.details(
-                        ui.tags.summary("Add a plant"),
-                        ui.input_text("species", "Scientific name"),
-                        ui.input_text("nickname", "Nickname"),
-                        ui.input_text("common_name", "Common name"),
-                        ui.input_text("cultivar", "Cultivar"),
-                        ui.input_text("accession", "Accession ID"),
-                        ui.input_text("acquired", "Acquired date (YYYY-MM-DD)"),
-                        ui.input_text("plant_medium", "Current medium"),
-                        ui.input_action_button(
-                            "create_plant", "Add plant", class_="primary"
-                        ),
-                        id="collection_plant",
-                        hidden=True,
-                    ),
-                    ui.tags.details(
-                        ui.tags.summary("Photo gallery for selected plant"),
-                        ui.output_ui("plant_photos"),
-                    )
-                    if config.auth_url
-                    else None,
                     ui.tags.details(
                         ui.tags.summary("Start a leaf"),
                         ui.p(
@@ -335,7 +322,31 @@ def server(input, output, session):
                         ui.input_action_button(
                             "start_leaf", "Start leaf", class_="primary"
                         ),
+                        id="collection_leaf",
+                        hidden=True,
                     ),
+                    ui.output_ui("collection"),
+                    ui.tags.details(
+                        ui.tags.summary("Add a plant"),
+                        ui.input_text("species", "Scientific name"),
+                        ui.input_text("nickname", "Nickname"),
+                        ui.input_text("common_name", "Common name"),
+                        ui.input_text("cultivar", "Cultivar"),
+                        ui.input_text("accession", "Accession ID"),
+                        ui.input_text("acquired", "Acquired date (YYYY-MM-DD)"),
+                        ui.input_text("plant_medium", "Current medium"),
+                        ui.input_action_button(
+                            "create_plant", "Add plant", class_="primary"
+                        ),
+                        id="collection_plant",
+                        hidden=True,
+                    ),
+                    ui.tags.details(
+                        ui.tags.summary("Photo gallery for selected plant"),
+                        ui.output_ui("plant_photos"),
+                    )
+                    if config.auth_url
+                    else None,
                     ui.input_action_button(
                         "archive", "Archive or reactivate selected plant"
                     ),

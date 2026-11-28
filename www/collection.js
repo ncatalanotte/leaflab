@@ -5,7 +5,7 @@ document.addEventListener("click", (event) => {
   const menu = document.getElementById("collection_add");
   menu.open = false;
 
-  for (const form of document.querySelectorAll("#collection_plant, #collection_photo")) {
+  for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_photo")) {
     const selected = form.id === button.dataset.collectionForm;
     form.hidden = !selected;
     form.open = selected;

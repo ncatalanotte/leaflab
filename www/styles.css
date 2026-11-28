@@ -332,24 +332,23 @@ details[open] summary {
   display: none;
 }
 
-#collection_add .collection-option {
-  display: block;
+#collection_add .collection-options {
   position: absolute;
   right: 0;
   top: calc(100% + 0.25rem);
   z-index: 110;
+  display: grid;
+  gap: 0.1rem;
   width: 9rem;
-  text-align: left;
+  padding: 0.25rem;
+  border-radius: 0.6rem;
   background: var(--paper);
   border: 1px solid var(--line);
 }
 
-#collection_add .collection-option:nth-of-type(2) {
-  top: calc(100% + 2.65rem);
-}
-
-#collection_add .collection-option:nth-of-type(3) {
-  top: calc(100% + 5.05rem);
+#collection_add .collection-option {
+  width: 100%;
+  text-align: left;
 }
 
 #collection_add .collection-option:hover,

@@ -151,17 +151,18 @@ def server(input, output, session):
     @reactive.event(input.plant_select)
     def choose_plant():
         value = input.plant_select()
-        if value and value != plant_choice.get():
+        if value and value != selected_plant():
             plant_choice.set(value)
             leaf_choice.set("")
 
     @reactive.effect
     @reactive.event(input.leaf_select)
     def choose_leaf():
-        if input.leaf_select() and any(
-            str(row["id"]) == input.leaf_select() for row in leaves()
+        value = input.leaf_select()
+        if value and value != selected_leaf() and any(
+            str(row["id"]) == value for row in leaves()
         ):
-            leaf_choice.set(input.leaf_select())
+            leaf_choice.set(value)
 
     @reactive.calc
     def dashboard_data():

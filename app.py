@@ -68,6 +68,7 @@ def server(input, output, session):
     request_payload = reactive.value(None)
     plant_choice = reactive.value("")
     leaf_choice = reactive.value("")
+    last_uploaded_file = reactive.value(None)
 
     session.on_ended(identity.close)
 
@@ -229,7 +230,29 @@ def server(input, output, session):
             ui.navset_tab(
                 ui.nav_panel(
                     "Collection",
-                    ui.output_ui("plant_photos"),
+                    ui.tags.details(
+                        ui.tags.summary(
+                            "Photos for ", ui.output_text("photo_target", inline=True)
+                        ),
+                        ui.input_file(
+                            "photo_file",
+                            "Choose a photo",
+                            accept=["image/*", ".heic", ".heif"],
+                        ),
+                        ui.input_text("photo_caption", "Caption (optional)"),
+                        ui.input_checkbox("photo_leaf", "Attach to selected leaf"),
+                        ui.input_select(
+                            "photo_measurement",
+                            "Attach to a measurement (optional)",
+                            {"": "No measurement"},
+                        ),
+                        ui.input_action_button(
+                            "upload_photo", "Upload photo", class_="primary"
+                        ),
+                        ui.output_ui("plant_photos"),
+                    )
+                    if config.auth_url
+                    else None,
                     ui.output_ui("collection"),
                     ui.tags.details(
                         ui.tags.summary("Add a plant"),
@@ -373,12 +396,23 @@ def server(input, output, session):
             rel="noopener noreferrer",
         )
 
-    @render.ui
-    def plant_photos():
-        if not signed_in() or not config.auth_url or not selected_plant():
-            return None
+    @render.text
+    def photo_target():
+        if signed_in():
+            return next(
+                (
+                    item["nickname"]
+                    for item in plants()
+                    if str(item["id"]) == selected_plant()
+                ),
+                "selected plant",
+            )
+
+    @reactive.effect
+    def sync_photo_measurements():
+        if not signed_in() or not config.auth_url:
+            return
         owner = identity.owner()
-        plant = next(item for item in plants() if str(item["id"]) == selected_plant())
         leaf = selected_leaf()
         choices = {"": "No measurement"}
         if leaf:
@@ -388,22 +422,16 @@ def server(input, output, session):
                     for row in service.get_active_measurements(owner, leaf)
                 }
             )
+        ui.update_select("photo_measurement", choices=choices)
+
+    @render.ui
+    def plant_photos():
+        if not signed_in() or not config.auth_url or not selected_plant():
+            return None
+        owner = identity.owner()
+        plant = next(item for item in plants() if str(item["id"]) == selected_plant())
         gallery = photos.gallery(owner, plant["id"])
-        return ui.tags.details(
-            ui.tags.summary(f"Photos for {plant['nickname']}"),
-            ui.input_file(
-                "photo_file", "Choose a photo", accept=["image/*", ".heic", ".heif"]
-            ),
-            ui.input_text("photo_caption", "Caption (optional)"),
-            ui.input_checkbox("photo_leaf", "Attach to selected leaf")
-            if leaf
-            else None,
-            ui.input_select(
-                "photo_measurement", "Attach to a measurement (optional)", choices
-            )
-            if leaf
-            else None,
-            ui.input_action_button("upload_photo", "Upload photo", class_="primary"),
+        return (
             ui.div(
                 *(
                     ui.tags.figure(
@@ -417,7 +445,7 @@ def server(input, output, session):
                 class_="photos-gallery",
             )
             if gallery
-            else None,
+            else None
         )
 
     @reactive.effect
@@ -431,15 +459,20 @@ def server(input, output, session):
                 raise AuthError("Sign in to continue")
             leaf = selected_leaf()
             measurement = input.photo_measurement() if leaf else None
+            path = files[0]["datapath"]
+            if path == last_uploaded_file.get():
+                raise DomainError("Choose another file to upload a new photo.")
             photos.add(
                 owner,
                 identity.tokens["access_token"],
                 selected_plant(),
-                files[0]["datapath"],
+                path,
                 input.photo_caption(),
                 leaf=leaf if leaf and (measurement or input.photo_leaf()) else None,
                 measurement=measurement or None,
             )
+            last_uploaded_file.set(path)
+            ui.update_text("photo_caption", value="")
 
         action(operation, "Photo uploaded")
 

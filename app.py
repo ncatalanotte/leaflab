@@ -159,8 +159,10 @@ def server(input, output, session):
     @reactive.event(input.leaf_select)
     def choose_leaf():
         value = input.leaf_select()
-        if value and value != selected_leaf() and any(
-            str(row["id"]) == value for row in leaves()
+        if (
+            value
+            and value != selected_leaf()
+            and any(str(row["id"]) == value for row in leaves())
         ):
             leaf_choice.set(value)
 

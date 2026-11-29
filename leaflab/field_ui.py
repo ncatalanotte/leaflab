@@ -1149,12 +1149,12 @@ def register(
                 }:
                     cycle_values.append(float(item["final"]))
                 else:
-                    readings = service.get_active_measurements(
+                    cycle_readings = service.get_active_measurements(
                         identity.owner(), item["id"]
                     )
-                    if readings:
+                    if cycle_readings:
                         cycle_values.append(
-                            max(float(row["length_in"]) for row in readings)
+                            max(float(row["length_in"]) for row in cycle_readings)
                         )
             outcome = f"{median(cycle_values):.2f} in" if cycle_values else "—"
             return ui.div(

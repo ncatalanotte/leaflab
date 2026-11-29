@@ -11,6 +11,10 @@ class AuthError(ValueError):
     pass
 
 
+class EnrollmentError(AuthError):
+    pass
+
+
 @dataclass(frozen=True)
 class Owner:
     id: UUID
@@ -100,11 +104,14 @@ class Identity:
                     and self.admit
                     and self.admit(identity)
                 ):
-                    raise AuthError("Sign in to continue")
+                    raise EnrollmentError("Beta enrollment is full or paused.")
                 self.admitted = identity
             if identity is None:
                 raise AuthError("Sign in to continue")
             return Owner(identity)
+        except EnrollmentError:
+            self.logout()
+            raise
         except (httpx.HTTPError, ValueError, KeyError):
             self.logout()
             raise AuthError("Sign in to continue") from None
@@ -114,14 +121,22 @@ class Identity:
             raise AuthError("Complete the verification challenge")
         return {"gotrue_meta_security": {"captcha_token": token}} if token else {}
 
-    def request_code(self, email, captcha, password=None):
+    def request_code(self, email, captcha, password=None, *, resend_signup=False):
         if self.config.fake or not self.config.beta_enabled:
             raise AuthError("Account setup is unavailable")
-        if password is not None and not self.config.beta_signup:
+        if (resend_signup or password is not None) and not self.config.beta_signup:
             raise AuthError("Registration is closed")
-        path = "signup" if password is not None else "recover"
+        path = (
+            "resend"
+            if resend_signup
+            else "signup"
+            if password is not None
+            else "recover"
+        )
         data = {"email": email, **self._captcha(captcha)}
-        if password is not None:
+        if resend_signup:
+            data["type"] = "signup"
+        elif password is not None:
             data["password"] = password
         try:
             self._request("POST", path, json=data).raise_for_status()
@@ -157,6 +172,8 @@ class Identity:
                     },
                 ).raise_for_status()
             return owner
+        except EnrollmentError:
+            raise
         except (httpx.HTTPError, ValueError, KeyError):
             self.logout()
             raise AuthError("The code or account could not be verified.") from None

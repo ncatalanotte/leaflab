@@ -268,6 +268,26 @@ def server(input, output, session):
     async def recover_account():
         await request_account_code(False)
 
+    @reactive.effect
+    @reactive.event(input.resend_account)
+    async def resend_account():
+        pending = pending_code.get()
+        if signed_in() or not pending or not config.beta_enabled:
+            return
+        email, is_signup = pending
+        if is_signup and not config.beta_signup:
+            return
+        try:
+            captcha = input.auth_captcha() if "auth_captcha" in input else None
+            identity.request_code(email, captcha, resend_signup=is_signup)
+        except AuthError as error:
+            set_notice(str(error))
+        else:
+            set_notice("Code requested again. Use the latest email that arrives.")
+        finally:
+            if config.captcha_site_key:
+                await session.send_custom_message("leaflab.resetCaptcha", {})
+
     @render.ui
     def account_code_form():
         pending = pending_code.get()
@@ -281,6 +301,7 @@ def server(input, output, session):
             if not is_signup
             else None,
             ui.input_action_button("confirm_account", "Verify code", class_="primary"),
+            ui.input_action_button("resend_account", "Resend code"),
         )
 
     @reactive.effect
@@ -342,12 +363,6 @@ def server(input, output, session):
                 ui.tags.details(
                     ui.tags.summary("Create a beta account"),
                     ui.p(
-                        "Your journal and photos are private. Model training is optional. "
-                        "For account deletion or privacy questions, contact ",
-                        config.privacy_contact,
-                        ".",
-                    ),
-                    ui.p(
                         "Enter your email above and choose a password of at least 12 characters."
                     ),
                     ui.input_password("signup_password", "Choose a password"),
@@ -361,6 +376,22 @@ def server(input, output, session):
                     ui.input_action_button("recover_account", "Send reset code"),
                 )
                 if config.beta_enabled
+                else None,
+                ui.tags.details(
+                    ui.tags.summary("Privacy and account support"),
+                    ui.p(
+                        "Your plant journal and uploaded photos are private. You can export your records in Settings."
+                    ),
+                    ui.p(
+                        "Research participation is optional. Each community contribution requires separate confirmation. Withdraw individual contributions in Field Lab or turn off participation in Settings."
+                    ),
+                    ui.p(
+                        "For help or to request account deletion, email ",
+                        config.privacy_contact,
+                        ".",
+                    ),
+                )
+                if config.privacy_contact
                 else None,
                 ui.output_ui("account_code_form") if config.beta_enabled else None,
                 class_="login-panel",

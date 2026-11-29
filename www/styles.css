@@ -551,3 +551,12 @@ details[open] > summary { margin-bottom: 0.75rem; }
   .checklist-row { grid-template-columns: minmax(0, 1fr) max-content; }
   .checklist-row > div { grid-column: 1 / -1; }
 }
+
+#field_tool, #field_result { margin-block: 1rem; }
+#field_result { min-width: 0; overflow-x: auto; }
+#field_result meter { width: min(18rem, 80%); display: block; margin-bottom: .5rem; }
+.field-photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+.field-photos figure { margin: 0; min-width: 0; padding: .75rem; overflow-wrap: anywhere; }
+.field-photos img, .field-photos svg { width: 100%; max-height: 30rem; object-fit: contain; border-radius: .5rem; }
+.field-trace canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
+.field-trace button { margin: .5rem .5rem .5rem 0; }

@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from .db import insert, one, rows, transaction
 from .domain import DomainError, inches, local_time
+from .field import record_forecast
 from .model import Reference, forecast
 
 TABLES = (
@@ -25,6 +26,7 @@ TABLES = (
     "forecast_scores",
     "photos",
     "research_choices",
+    "field_entries",
 )
 DAY = timedelta(days=1)
 VERSION = "historical_blend_v1"
@@ -164,6 +166,7 @@ class Service:
                     quality=precision,
                     request_id=leaf["id"],
                 )
+            record_forecast(conn, owner, leaf, self._active(conn, owner, leaf["id"]))
             return leaf
 
     def _lock(self, conn, owner, leaf):
@@ -256,7 +259,7 @@ class Service:
                     ),
                     dict(o=owner.id, i=superseded["id"]),
                 )
-            return insert(
+            saved = insert(
                 conn,
                 "measurements",
                 owner_id=owner.id,
@@ -273,6 +276,8 @@ class Service:
                 supersedes=superseded["id"] if superseded else None,
                 voided=void,
             )
+            record_forecast(conn, owner, item, self._active(conn, owner, leaf))
+            return saved
 
     def correct_measurement(self, owner, leaf, **values):
         return self.save_measurement(owner, leaf, replace=True, **values)

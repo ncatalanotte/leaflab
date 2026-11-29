@@ -17,3 +17,25 @@ For hosted setup, create a private Supabase Storage bucket named `leaflab-photos
 ## Species benchmarks
 
 Refresh snapshots with `python -m scripts.refresh_benchmarks` using the privileged migration DSN. Refresh after consent withdrawals and before a research release. The app role can read the aggregate table and cannot refresh it. Each species requires at least ten opted-in growers. A qualifying leaf has a known emergence, at least three current observations, and a confirmed final length. The displayed distribution uses one median final length per grower, so prolific growers do not dominate it. No raw grower or plant details are written to the benchmark table.
+
+### Field Lab
+
+Apply migration `0005` before publishing the application. The Field Lab tab uses
+the main journal's plant and leaf selectors. Existing owners can set their
+research preference independently of public signup. Each shared result requires
+separate confirmation. Withdrawing a contribution or turning off research
+participation removes it from live aggregates. Cohorts require three distinct
+growers, and matchups and studies require ten distinct growers for the selected
+group and setup filter. Send batch codes through a private channel.
+
+Share cards and yearbooks are generated on demand as PNG downloads. Calibrated
+photos use a common physical scale. Passport copies are portable JSON files and
+carry a growth summary and any selected provenance. These files are shared by the
+owner. Field Lab records are included in owner exports and erasure. Storage
+objects still use the existing photo backup and removal process.
+
+Next Leaf Forecast records a new personal-history estimate when an expanding
+leaf with a known emergence date is started or its readings change. The historical
+estimate needs three qualifying cycles from the same plant and is distinct from
+the existing Dashboard growth model. Existing leaves acquire Field Lab evidence
+when next measured. Owner exports preserve these snapshots.

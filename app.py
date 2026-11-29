@@ -17,6 +17,8 @@ from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
 from leaflab.config import Config
 from leaflab.db import engine_for
 from leaflab.domain import DomainError, local_time
+from leaflab.field_ui import panel as field_panel
+from leaflab.field_ui import register as register_field
 from leaflab.insights import (
     all_leaves,
     benchmarks,
@@ -58,6 +60,7 @@ app_ui = ui.page_fluid(
     ui.tags.script(src="time-input.js", defer=True),
     ui.tags.script(src="charts.js", defer=True),
     ui.tags.script(src="collection.js", defer=True),
+    ui.tags.script(src="field-trace.js", defer=True),
     ui.tags.script(src="beta-auth.js", defer=True) if config.captcha_site_key else None,
     ui.tags.script(
         src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=leafLabTurnstileReady",
@@ -598,12 +601,13 @@ def server(input, output, session):
                     ),
                     ui.output_ui("species_benchmark"),
                 ),
+                field_panel(),
                 ui.nav_panel("History", ui.output_ui("history")),
                 ui.nav_panel(
                     "Settings",
                     ui.h1("Settings"),
                     ui.output_ui("settings_form"),
-                    ui.output_ui("research_form") if config.beta_enabled else None,
+                    ui.output_ui("research_form"),
                     ui.download_button("download_json", "Export full JSON"),
                     ui.download_button("download_zip", "Export CSV tables"),
                     ui.p(
@@ -673,6 +677,23 @@ def server(input, output, session):
         )
 
     photo_route = session.dynamic_route("photo", serve_photo)
+    register_field(
+        input,
+        output,
+        identity,
+        service,
+        photos,
+        signed_in,
+        revision,
+        plants,
+        selected_plant,
+        selected_leaf,
+        zone,
+        action,
+        photo_route,
+        bool(config.auth_url),
+        beta,
+    )
 
     def photo_image(photo, fallback):
         return ui.tags.a(
@@ -1546,7 +1567,7 @@ def server(input, output, session):
 
     @render.ui
     def research_form():
-        if not signed_in() or not config.beta_enabled:
+        if not signed_in():
             return None
         revision.get()
         choice = beta.choice(identity.owner())
@@ -1556,6 +1577,9 @@ def server(input, output, session):
         return ui.tags.details(
             ui.tags.summary("Contribute to growth research"),
             ui.p(CONSENT_TEXT),
+            ui.p(
+                "Field Lab group results require a separate confirmation for each leaf. Turning off this preference removes your entries from those group results. You can also withdraw individual entries in Field Lab."
+            ),
             ui.input_checkbox(
                 "research_opt_in", "Contribute my measurements", value=opted_in
             ),
@@ -1565,7 +1589,7 @@ def server(input, output, session):
     @reactive.effect
     @reactive.event(input.research_save)
     def save_research_choice():
-        if config.beta_enabled and signed_in():
+        if signed_in():
             action(
                 lambda owner: beta.choose(owner, input.research_opt_in()),
                 "Research preference saved.",

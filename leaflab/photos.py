@@ -146,6 +146,8 @@ class Photos:
                     pass
                 raise
 
+        return photo
+
     def get(self, owner, token, photo, thumbnail):
         with transaction(self.engine, owner) as conn:
             result = one(

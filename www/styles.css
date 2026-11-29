@@ -498,3 +498,28 @@ details[open] > summary { margin-bottom: 0.75rem; }
 }
 
 #growth_metrics:not(:empty) { padding-top: 1rem; }
+
+#dashboard:has(.dashboard-empty) ~ .residual-panel { display: none; }
+
+.residual-panel { margin-top: 0.85rem; }
+.analysis-note { font-size: 0.8rem; color: var(--muted); margin: 0.55rem 0; }
+.observed-key { flex-basis: 100%; margin: 0.15rem 0 0; }
+
+.analysis-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.55rem 0.25rem;
+}
+
+.analysis-stats div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.36rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  font-size: 0.78rem;
+}
+
+.analysis-stats strong { font-family: var(--mono); }

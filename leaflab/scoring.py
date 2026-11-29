@@ -30,22 +30,26 @@ def matching_outcome(forecast, observations):
     )
 
 
-def assessment(scores, measurements):
+def scored_measurements(scores, measurements):
     superseded = {row["supersedes"] for row in scores}
-    current = {row["id"] for row in measurements}
+    current = {str(row["id"]) for row in measurements}
     by_target = {}
     for row in scores:
         if (
             row["target"]
             and row["id"] not in superseded
-            and row["measurement_id"] in current
+            and str(row["measurement_id"]) in current
         ):
             previous = by_target.get(row["target"])
             if previous is None or row["issued_at"] > previous["issued_at"]:
                 by_target[row["target"]] = row
+    return sorted(by_target.values(), key=lambda row: row["actual_at"])
+
+
+def assessment(scores, measurements):
     errors = [
         float(row["actual"] - (row["aligned"] or row["prediction"]))
-        for row in by_target.values()
+        for row in scored_measurements(scores, measurements)
     ]
     if not errors:
         return None

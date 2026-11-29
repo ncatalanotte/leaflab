@@ -1,5 +1,5 @@
 (function () {
-  const ids = ["trajectory", "velocity"];
+  const ids = ["trajectory", "velocity", "residuals"];
   let charts = null;
   let revision = 0;
   const painted = new WeakMap();
@@ -45,7 +45,7 @@
       target.id === "dashboard" ||
       Array.from(addedNodes).some((node) =>
         node.nodeType === Node.ELEMENT_NODE &&
-        (ids.includes(node.id) || node.querySelector("#trajectory, #velocity"))
+        (ids.includes(node.id) || node.querySelector("#trajectory, #velocity, #residuals"))
       )
     )) paint();
   }).observe(document.body, { childList: true, subtree: true });

@@ -105,6 +105,18 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_role("button", name="Calculate forecast").click()
     expect(page.locator("#notice")).to_have_text("Forecast calculation finished")
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
+    expect(page.locator("#residuals.js-plotly-plot")).to_be_visible()
+    page.locator("#chart_window").select_option("observed")
+    page.wait_for_function("""() => {
+        const chart = document.getElementById('trajectory');
+        return chart.layout.xaxis.range[1] < 5;
+    }""")
+    page.locator("#chart_window").select_option("growth")
+    page.locator("#residual_mode").select_option("scored")
+    expect(page.locator("#residuals")).to_contain_text("No scored forecasts yet.")
+    page.locator("#residual_mode").select_option("baseline")
+    expect(page.locator("#residuals")).to_contain_text("Frozen multiplier")
+
     headline = page.locator(".forecast-projection .forecast-value")
     assert "Unavailable" not in headline.inner_text()
     expected = headline.inner_text()

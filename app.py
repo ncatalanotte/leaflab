@@ -27,6 +27,8 @@ from leaflab.presentation import (
     interpolate,
     local_now,
     plot,
+    residual_plot,
+    residual_values,
     table,
 )
 from leaflab.scoring import assessment
@@ -526,6 +528,27 @@ def server(input, output, session):
                             class_="analysis-panel",
                         ),
                         class_="chart-grid",
+                    ),
+                    ui.tags.section(
+                        ui.div(
+                            ui.h2("Residual analysis"),
+                            ui.input_select(
+                                "residual_mode",
+                                "Comparison",
+                                {
+                                    "baseline": "Historical baselines",
+                                    "scored": "Scored forecasts",
+                                },
+                            ),
+                            class_="chart-heading",
+                        ),
+                        ui.output_ui("residual_summary"),
+                        ui.div(
+                            id="residuals",
+                            class_="leaf-chart",
+                            aria_label="Growth residuals",
+                        ),
+                        class_="analysis-panel residual-panel",
                     ),
                     ui.output_ui("growth_metrics"),
                     ui.output_ui("details"),
@@ -1509,8 +1532,21 @@ def server(input, output, session):
             float(current["endpoint"]) if current and current["endpoint"] else None
         )
         return ui.TagList(
+            ui.input_select(
+                "chart_window",
+                "Time window",
+                {
+                    "growth": "Growth cycle",
+                    "observed": "Observed window",
+                    "full": "All time points",
+                },
+            ),
             ui.input_checkbox("care_overlay", "Show care events"),
             ui.input_checkbox("normalized", "Normalize to emergence length"),
+            ui.p(
+                "Open diamonds indicate approximate observations.",
+                class_="analysis-note observed-key",
+            ),
             ui.tags.details(
                 ui.tags.summary("Explore a scenario"),
                 ui.p(
@@ -1590,14 +1626,26 @@ def server(input, output, session):
         scenario = alternate()
         local_zone = zone()
         normalize = bool(input.normalized()) and bool(elapsed(data)[1])
+        window = input.chart_window()
+        mode = input.residual_mode()
         charts = {
             "trajectory": plot(
-                data, local_zone, scenario, normalize, care=bool(input.care_overlay())
+                data,
+                local_zone,
+                scenario,
+                normalize,
+                care=bool(input.care_overlay()),
+                view=window,
             ),
-            "velocity": plot(data, local_zone, scenario, velocity=True),
+            "velocity": plot(data, local_zone, scenario, velocity=True, view=window),
+            "residuals": residual_plot(data, mode),
         }
-        for chart in charts.values():
-            chart.update_layout(uirevision=str(data["leaf"]["id"]))
+        snapshot = (data["current"] or {}).get("id")
+        for name, chart in charts.items():
+            axis_mode = mode if name == "residuals" else window
+            chart.update_layout(
+                uirevision=f"{data['leaf']['id']}:{snapshot}:{axis_mode}:{normalize}"
+            )
         await session.send_custom_message(
             "leaflab.charts",
             {
@@ -1605,6 +1653,47 @@ def server(input, output, session):
                     name: json.loads(chart.to_json()) for name, chart in charts.items()
                 }
             },
+        )
+
+    @render.ui
+    def residual_summary():
+        if not signed_in():
+            return None
+        identity.owner()
+        data = dashboard_data()
+        if not data or not data["actual"]:
+            return None
+        mode = input.residual_mode()
+        if mode == "scored":
+            statistics = assessment(data["scores"], data["actual"])
+            explanation = "Observed length minus the prediction aligned to its observation time when available."
+            indicators = (
+                [
+                    ("n", statistics["count"]),
+                    ("MAE", fmt(statistics["mae"], " in", 4)),
+                    ("RMSE", fmt(statistics["rmse"], " in", 4)),
+                    ("Bias", fmt(statistics["bias"], " in", 4)),
+                ]
+                if statistics
+                else []
+            )
+        else:
+            explanation = "Observed length minus the reference or frozen baseline at the same elapsed day."
+            indicators = [
+                ("Observations", len(data["actual"])),
+                ("Reference anchors", len(data["anchors"])),
+            ]
+        return ui.TagList(
+            ui.p(explanation, class_="analysis-note"),
+            ui.div(
+                *(
+                    ui.div(ui.span(label), ui.tags.strong(value))
+                    for label, value in indicators
+                ),
+                class_="analysis-stats",
+            )
+            if indicators
+            else None,
         )
 
     @render.ui
@@ -1658,8 +1747,34 @@ def server(input, output, session):
             if data["current"]
             else "No current forecast.",
         ]
+        residual_rows = [
+            (
+                label,
+                fmt(day, digits=3),
+                fmt(actual, digits=4),
+                fmt(expected, digits=4),
+                f"{actual - expected:+.4f}",
+            )
+            for label, values in residual_values(data, input.residual_mode()).items()
+            for day, actual, expected in values
+        ]
         return ui.TagList(
             ui.p(" ".join(assessment_text)),
+            ui.tags.details(
+                ui.tags.summary("Residual values"),
+                table(
+                    [
+                        "Comparison",
+                        "Elapsed day",
+                        "Observed (in)",
+                        "Expected (in)",
+                        "Residual (in)",
+                    ],
+                    residual_rows,
+                )
+                if residual_rows
+                else ui.p("No comparable observations in this view."),
+            ),
             ui.tags.details(
                 ui.tags.summary("Daily forecast"),
                 table(

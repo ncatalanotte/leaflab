@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 from shiny import ui
 
 from .model import metrics
+from .scoring import scored_measurements
 from .service import DAY
 
 COLORS = {
@@ -115,20 +116,16 @@ def comparison_curves(data):
     return result
 
 
-def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False):
+def chart_frame(y_label, height=365):
     fig = go.Figure()
     fig.update_layout(
         template="plotly_white",
         autosize=True,
-        height=365,
+        height=height,
         margin=dict(l=53, r=20, t=24, b=60),
         legend=dict(orientation="h", y=-0.27, font=dict(size=11)),
         xaxis_title="Elapsed day",
-        yaxis_title="Inches per day"
-        if velocity
-        else "Length ÷ emergence length"
-        if normalize
-        else "Blade length (in)",
+        yaxis_title=y_label,
         font=dict(family="DM Sans, system-ui", color="#475348", size=12),
         paper_bgcolor="#fffefa",
         plot_bgcolor="#fffefa",
@@ -136,10 +133,111 @@ def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False
         yaxis=dict(gridcolor="#e9ece4", zerolinecolor="#d9dfd4"),
         dragmode="pan",
     )
+    return fig
+
+
+def view_range(data, observed, view, alternate=None):
+    if not observed or view == "full":
+        return None
+    start, finish = observed[0]["day"], observed[-1]["day"]
+    if view == "growth":
+        current = data["current"] or {}
+        plateau = current.get("plateau")
+        if alternate:
+            final = alternate[-1][1]
+            plateau = next(
+                (day for day, length in alternate if length >= final), plateau
+            )
+        finish = max(finish, plateau) if plateau is not None else finish + 7
+    padding = max(0.4, (finish - start) * 0.035)
+    return [start - padding, finish + padding]
+
+
+def residual_values(data, mode):
+    origin, _initial, observed = elapsed(data)
+    if origin is None:
+        return {}
+    if mode == "scored":
+        values = scored_measurements(data["scores"], data["actual"])
+        return {
+            "Scored predictions": [
+                (
+                    (row["actual_at"] - origin) / DAY,
+                    float(row["actual"]),
+                    float(
+                        row["aligned"]
+                        if row["aligned"] is not None
+                        else row["prediction"]
+                    ),
+                )
+                for row in values
+            ]
+        }
+    curves = comparison_curves(data)
+    return {
+        label: [
+            (row["day"], row["length"], value)
+            for row in observed
+            if (value := interpolate(curves[kind], row["day"])) is not None
+        ]
+        for kind, label in (
+            ("historical", "Historical reference"),
+            ("baseline_constant", "Frozen multiplier"),
+            ("baseline_square", "Frozen square hypothesis"),
+        )
+    }
+
+
+def residual_plot(data, mode):
+    fig = chart_frame("Residual (in)", height=295)
+    fig.update_layout(margin=dict(l=53, r=20, t=20, b=66))
+    fig.add_hline(y=0, line_dash="dot", line_color="#788577")
+    palette = ("#436b54", COLORS["baseline_constant"], COLORS["baseline_square"])
+    for (label, values), color in zip(residual_values(data, mode).items(), palette):
+        if not values:
+            continue
+        days, actual, expected = zip(*values)
+        fig.add_scatter(
+            x=days,
+            y=[a - b for a, b in zip(actual, expected)],
+            name=label,
+            mode="markers" if mode == "scored" else "lines+markers",
+            line=dict(color=color),
+            marker=dict(size=7, color=color),
+            customdata=list(zip(actual, expected)),
+            hovertemplate="Day %{x:.3f}<br>Observed %{customdata[0]:.4f} in"
+            "<br>Expected %{customdata[1]:.4f} in<br>Residual %{y:+.4f} in"
+            "<extra>%{fullData.name}</extra>",
+        )
+    if not fig.data:
+        fig.add_annotation(
+            x=0.5,
+            y=0.5,
+            xref="paper",
+            yref="paper",
+            showarrow=False,
+            text="No scored forecasts yet."
+            if mode == "scored"
+            else "No observations overlap a reference or baseline.",
+        )
+    return fig
+
+
+def plot(
+    data, zone, alternate=None, normalize=False, velocity=False, care=False, view="full"
+):
+    label = (
+        "Inches per day"
+        if velocity
+        else ("Length ÷ emergence length" if normalize else "Blade length (in)")
+    )
+    fig = chart_frame(label)
     origin, initial, observed = elapsed(data)
     if not origin:
         return fig
     scale = initial if normalize and initial and not velocity else 1
+    if window := view_range(data, observed, view, alternate):
+        fig.update_xaxes(range=window)
 
     def trace(
         xs, ys, name, color, dash="solid", mode="lines", hover=None, symbol="circle"
@@ -176,6 +274,12 @@ def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False
 
     actual_x = [row["day"] for row in observed]
     actual_y = [row["length"] for row in observed]
+    actual_symbols = [
+        "circle"
+        if row["precision"] == "exact" and row["quality"] == "observed"
+        else "diamond-open"
+        for row in data["actual"]
+    ]
     actual_info = [
         f"{date(row['observed_at'], zone)}<br>{row['quality']} · {row['precision']}"
         for row in data["actual"]
@@ -199,6 +303,7 @@ def plot(data, zone, alternate=None, normalize=False, velocity=False, care=False
             "#276649",
             mode="lines+markers",
             hover=actual_info,
+            symbol=actual_symbols,
         )
 
     if data["reference"]:

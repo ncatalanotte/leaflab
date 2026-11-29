@@ -155,3 +155,38 @@ def test_provider_identity_is_verified_before_owner_context(monkeypatch):
     identity.logout()
     with pytest.raises(AuthError):
         identity.owner()
+
+
+def test_growth_window_excludes_distant_targets():
+    from leaflab.presentation import view_range
+
+    data = {"current": {"plateau": 20}}
+    points = [{"day": 0}, {"day": 4}]
+    assert view_range(data, points, "full") is None
+    assert view_range(data, points, "growth") == [-0.7000000000000001, 20.7]
+    assert view_range(data, points, "observed") == [-0.4, 4.4]
+
+
+def test_reference_residuals_only_compare_overlapping_observations():
+    from datetime import UTC, datetime, timedelta
+
+    from leaflab.presentation import residual_values
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    data = {
+        "leaf": {"emergence": start},
+        "actual": [
+            {"observed_at": start, "length_in": 2},
+            {"observed_at": start + timedelta(days=1), "length_in": 4},
+            {"observed_at": start + timedelta(days=3), "length_in": 8},
+        ],
+        "reference": None,
+        "points": [
+            {"kind": "baseline_constant", "day": 0, "length_in": 2},
+            {"kind": "baseline_constant", "day": 2, "length_in": 5},
+        ],
+    }
+    assert residual_values(data, "baseline")["Frozen multiplier"] == [
+        (0.0, 2.0, 2.0),
+        (1.0, 4.0, 3.5),
+    ]

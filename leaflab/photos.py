@@ -61,9 +61,13 @@ class Photos:
         with transaction(self.engine, owner) as conn:
             return rows(
                 conn,
-                """SELECT id, caption, created_at, leaf_id, measurement_id
-                FROM leaflab.photos WHERE owner_id=:owner AND plant_id=:plant
-                ORDER BY created_at DESC, id DESC""",
+                """SELECT p.id, p.caption, p.created_at, p.captured_at, p.leaf_id, p.measurement_id,
+                       m.length_in, m.observed_at, l.emergence, l.number
+                FROM leaflab.photos p
+                LEFT JOIN leaflab.leaves l ON l.owner_id=p.owner_id AND l.id=p.leaf_id
+                LEFT JOIN leaflab.measurements m ON m.owner_id=p.owner_id AND m.id=p.measurement_id
+                WHERE p.owner_id=:owner AND p.plant_id=:plant
+                ORDER BY p.created_at DESC, p.id DESC""",
                 owner=owner.id,
                 plant=plant,
             )
@@ -80,7 +84,17 @@ class Photos:
         except httpx.HTTPError:
             raise DomainError("Photo storage is unavailable. Try again.") from None
 
-    def add(self, owner, token, plant, path, caption="", leaf=None, measurement=None):
+    def add(
+        self,
+        owner,
+        token,
+        plant,
+        path,
+        caption="",
+        leaf=None,
+        measurement=None,
+        captured_at=None,
+    ):
         caption = caption.strip()
         if len(caption) > 300:
             raise DomainError("Keep the caption under 300 characters.")
@@ -101,6 +115,7 @@ class Photos:
                         leaf_id=leaf,
                         measurement_id=measurement,
                         caption=caption,
+                        captured_at=captured_at,
                     )
                     for key, content in zip(keys, images):
                         self._request(

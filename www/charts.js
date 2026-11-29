@@ -1,6 +1,7 @@
 (function () {
-  const ids = ["trajectory", "velocity", "residuals"];
-  let charts = null;
+  const ids = ["trajectory", "velocity", "residuals", "compare_length", "compare_velocity"];
+  let dashboardCharts = {};
+  let comparisonCharts = {};
   let revision = 0;
   const painted = new WeakMap();
 
@@ -8,7 +9,7 @@
     for (const id of ids) {
       const element = document.getElementById(id);
       if (!element) continue;
-      const figure = charts?.[id];
+      const figure = dashboardCharts[id] ?? comparisonCharts[id];
       const width = element.clientWidth;
       const previous = painted.get(element);
       if (previous?.revision === revision && previous.width === width) continue;
@@ -32,7 +33,13 @@
   }
 
   Shiny.addCustomMessageHandler("leaflab.charts", (message) => {
-    charts = message.charts;
+    dashboardCharts = message.charts || {};
+    revision++;
+    paint();
+  });
+
+  Shiny.addCustomMessageHandler("leaflab.compare", (message) => {
+    comparisonCharts = message.charts || {};
     revision++;
     paint();
   });
@@ -45,7 +52,7 @@
       target.id === "dashboard" ||
       Array.from(addedNodes).some((node) =>
         node.nodeType === Node.ELEMENT_NODE &&
-        (ids.includes(node.id) || node.querySelector("#trajectory, #velocity, #residuals"))
+        (ids.includes(node.id) || node.querySelector("#trajectory, #velocity, #residuals, #compare_length, #compare_velocity"))
       )
     )) paint();
   }).observe(document.body, { childList: true, subtree: true });

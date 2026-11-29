@@ -152,6 +152,29 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     ).to_be_visible()
     expect(headline).to_have_text(expected)
     assert before == journal.export_owner_data(owner)
+    page.get_by_role("tab", name="Compare", exact=True).click()
+    page.locator("#compare_a").select_option(label="North window · Leaf 3")
+    page.locator("#compare_b").select_option(label="North window · Leaf 1")
+    expect(page.locator("#compare_length")).to_contain_text("North window · Leaf 3")
+    expect(page.locator("#compare_length")).to_contain_text("North window · Leaf 1")
+    expect(page.get_by_role("heading", name="Species benchmarks")).to_be_visible()
+    page.get_by_role("tab", name="Collection").click()
+    expect(page.get_by_role("heading", name="Active leaf checklist")).to_be_visible()
+    page.get_by_role("button", name="Open log", exact=True).click()
+    expect(page.get_by_role("tab", name="Log")).to_have_attribute(
+        "aria-selected", "true"
+    )
+    open_details(page, "Log growing conditions")
+    page.get_by_label("Growing medium (optional)").fill("Test bark blend")
+    page.get_by_label("Relative humidity in % (optional)").fill("65")
+    page.get_by_role("button", name="Save conditions", exact=True).click()
+    expect(page.locator("#notice")).to_have_text("Growing conditions saved")
+    page.get_by_role("tab", name="Dashboard").click()
+    open_details(page, "Growing conditions timeline")
+    expect(
+        page.get_by_role("cell", name="Test bark blend · 65.0% RH", exact=True).first
+    ).to_be_visible()
+
     page.get_by_role("tab", name="Settings").click()
     link = page.get_by_role("link", name="Export full JSON")
     expect(link).to_be_enabled()

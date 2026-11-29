@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from datetime import date as calendar_date
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -16,10 +17,18 @@ from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
 from leaflab.config import Config
 from leaflab.db import engine_for
 from leaflab.domain import DomainError, local_time
+from leaflab.insights import (
+    all_leaves,
+    benchmarks,
+    condition_label,
+    conditions,
+    expanding_leaves,
+)
 from leaflab.model import curve, metrics
 from leaflab.photos import Photos
 from leaflab.presentation import (
     comparison_curves,
+    comparison_plot,
     date,
     datetime_field,
     elapsed,
@@ -430,6 +439,7 @@ def server(input, output, session):
                             accept=["image/*", ".heic", ".heif"],
                         ),
                         ui.input_text("photo_caption", "Caption (optional)"),
+                        datetime_field("photo_captured", "Taken at (optional)"),
                         ui.input_select(
                             "photo_leaf", "Attach to a leaf (optional)", {"": "No leaf"}
                         ),
@@ -474,6 +484,7 @@ def server(input, output, session):
                         id="collection_leaf",
                         hidden=True,
                     ),
+                    ui.output_ui("active_checklist"),
                     ui.output_ui("collection"),
                     ui.tags.details(
                         ui.tags.summary("Add a plant"),
@@ -551,11 +562,41 @@ def server(input, output, session):
                         class_="analysis-panel residual-panel",
                     ),
                     ui.output_ui("growth_metrics"),
+                    ui.output_ui("photo_progression") if config.auth_url else None,
+                    ui.output_ui("conditions_history"),
                     ui.output_ui("details"),
                     value="Dashboard",
                 ),
                 ui.nav_panel(
                     "Log", ui.div(ui.output_ui("measurement"), class_="journal-form")
+                ),
+                ui.nav_panel(
+                    "Compare",
+                    ui.h1("Compare leaves"),
+                    ui.div(
+                        ui.input_select("compare_a", "First leaf", {}),
+                        ui.input_select("compare_b", "Second leaf", {}),
+                        class_="comparison-selectors",
+                    ),
+                    ui.input_checkbox(
+                        "compare_relative",
+                        "Express growth relative to emergence length",
+                    ),
+                    ui.output_ui("comparison_notes"),
+                    ui.div(
+                        ui.tags.section(
+                            ui.h2("Length"),
+                            ui.div(id="compare_length", class_="leaf-chart"),
+                            class_="analysis-panel",
+                        ),
+                        ui.tags.section(
+                            ui.h2("Growth velocity"),
+                            ui.div(id="compare_velocity", class_="leaf-chart"),
+                            class_="analysis-panel",
+                        ),
+                        class_="chart-grid",
+                    ),
+                    ui.output_ui("species_benchmark"),
                 ),
                 ui.nav_panel("History", ui.output_ui("history")),
                 ui.nav_panel(
@@ -728,6 +769,13 @@ def server(input, output, session):
             path = files[0]["datapath"]
             if path == last_uploaded_file.get():
                 raise DomainError("Choose another file to upload a new photo.")
+            captured = (
+                local_time(input.photo_captured(), zone())
+                if input.photo_captured()
+                else None
+            )
+            if captured and captured > datetime.now(UTC):
+                raise DomainError("The photo date cannot be in the future.")
             photos.add(
                 owner,
                 identity.tokens["access_token"],
@@ -736,11 +784,330 @@ def server(input, output, session):
                 input.photo_caption(),
                 leaf=leaf or None,
                 measurement=measurement or None,
+                captured_at=captured,
             )
             last_uploaded_file.set(path)
             ui.update_text("photo_caption", value="")
 
         action(operation, "Photo uploaded")
+
+    @reactive.calc
+    def owned_leaves():
+        revision.get()
+        return all_leaves(service.engine, identity.owner())
+
+    @reactive.calc
+    def active_items():
+        revision.get()
+        return expanding_leaves(service.engine, identity.owner())
+
+    @render.ui
+    def active_checklist():
+        if not signed_in():
+            return None
+        items = active_items()
+        if not items:
+            return None
+        return ui.tags.section(
+            ui.h2("Active leaf checklist"),
+            ui.div(
+                *(
+                    ui.div(
+                        ui.div(
+                            ui.tags.strong(
+                                f"{item['nickname']} · Leaf {item['number']}"
+                            ),
+                            ui.p(
+                                f"Last reading {fmt(item['last_length'], ' in')} · {date(item['last_at'], zone())}"
+                                if item["last_at"]
+                                else "No measurements yet"
+                            ),
+                        ),
+                        ui.span(item["attention"], class_="phase-label"),
+                        ui.tags.button(
+                            "Open log",
+                            type="button",
+                            class_="btn",
+                            data_log_leaf=str(item["id"]),
+                        ),
+                        class_="checklist-row",
+                    )
+                    for item in items
+                )
+            ),
+            class_="analysis-panel checklist-panel",
+        )
+
+    @reactive.effect
+    @reactive.event(input.checklist_log)
+    def checklist_log():
+        if not signed_in():
+            return
+        item = next(
+            (row for row in active_items() if str(row["id"]) == input.checklist_log()),
+            None,
+        )
+        if item:
+            plant_choice.set(str(item["plant_id"]))
+            leaf_choice.set(str(item["id"]))
+            ui.update_navset("navigation", selected="Log")
+
+    @reactive.effect
+    def sync_comparison_options():
+        if not signed_in():
+            return
+        items = owned_leaves()
+        choices = {
+            str(item["id"]): f"{item['nickname']} · Leaf {item['number']}"
+            for item in items
+        }
+        keys = list(choices)
+        for name, default in (
+            ("compare_a", keys[-1] if keys else ""),
+            ("compare_b", keys[-2] if len(keys) > 1 else ""),
+        ):
+            with reactive.isolate():
+                current = input[name]() if name in input else ""
+            ui.update_select(
+                name,
+                choices={"": "Select a leaf", **choices},
+                selected=current if current in choices else default,
+            )
+
+    @reactive.calc
+    def comparison_data():
+        if not signed_in():
+            return ()
+        owner = identity.owner()
+        items = {str(item["id"]): item for item in owned_leaves()}
+        selected = dict.fromkeys((input.compare_a(), input.compare_b()))
+        return tuple(
+            (
+                f"{items[key]['nickname']} · Leaf {items[key]['number']}",
+                items[key],
+                service.get_active_measurements(owner, key),
+            )
+            for key in selected
+            if key in items
+        )
+
+    @reactive.effect
+    async def update_comparison():
+        if not signed_in():
+            await session.send_custom_message("leaflab.compare", {"charts": None})
+            return
+        series = comparison_data()
+        relative = bool(input.compare_relative())
+        charts = {
+            name: json.loads(comparison_plot(series, relative, velocity).to_json())
+            for name, velocity in (
+                ("compare_length", False),
+                ("compare_velocity", True),
+            )
+        }
+        await session.send_custom_message("leaflab.compare", {"charts": charts})
+
+    @render.ui
+    def comparison_notes():
+        if not signed_in():
+            return None
+        series = comparison_data()
+        notes = []
+        if len(series) < 2:
+            notes.append("Select two different leaves to compare their growth.")
+        for label, leaf, measurements in series:
+            if not measurements:
+                notes.append(f"{label} has no measurements.")
+            elif not leaf["emergence"]:
+                notes.append(
+                    f"{label} uses the first observation as day zero because emergence is unknown."
+                )
+            if (
+                input.compare_relative()
+                and measurements
+                and measurements[0]["observed_at"] != leaf["emergence"]
+            ):
+                notes.append(
+                    f"{label} needs a day-zero measurement for relative growth."
+                )
+        return ui.p(" ".join(notes), class_="analysis-note") if notes else None
+
+    @render.ui
+    def species_benchmark():
+        if not signed_in():
+            return None
+        series = comparison_data()
+        species = sorted({leaf["species"] for _, leaf, _ in series})
+        if not species:
+            return None
+        identity.owner()
+        entries = {
+            row["species"].lower(): row
+            for name in species
+            for row in benchmarks(service.engine, name)
+        }
+        return ui.tags.section(
+            ui.h2("Species benchmarks"),
+            ui.p(
+                "Final length across opted-in, completed cycles. Each grower contributes one median per species.",
+                class_="analysis-note",
+            ),
+            *(
+                ui.p(
+                    name,
+                    " · At least 10 opted-in growers with qualifying cycles are needed.",
+                )
+                if name.lower() not in entries
+                else table(
+                    [
+                        "Species",
+                        "Growers",
+                        "Leaves",
+                        "Median (in)",
+                        "Middle 50% (in)",
+                        "Refreshed",
+                    ],
+                    [
+                        (
+                            name,
+                            info["growers"],
+                            info["leaves"],
+                            fmt(info["median"]),
+                            f"{fmt(info['p25'])}–{fmt(info['p75'])}",
+                            date(info["refreshed_at"], zone()),
+                        )
+                    ],
+                )
+                for name in species
+                for info in [entries.get(name.lower())]
+            ),
+            *(
+                ui.p(
+                    f"{label} · {fmt(leaf['final'], ' in')} confirmed, "
+                    f"{float(leaf['final']) - info['median']:+.2f} in vs species median."
+                    if leaf["final"] is not None
+                    and leaf["stable_at"]
+                    and leaf["status"] in {"length_stable", "hardened"}
+                    else f"{label} · No confirmed final length for comparison.",
+                    class_="analysis-note",
+                )
+                for label, leaf, _ in series
+                if (info := entries.get(leaf["species"].lower()))
+            ),
+            class_="analysis-panel benchmark-panel",
+        )
+
+    @render.ui
+    def photo_progression():
+        if not signed_in() or not config.auth_url or not selected_leaf():
+            return None
+        owner = identity.owner()
+        records = [
+            item
+            for item in photos.gallery(owner, selected_plant())
+            if str(item["leaf_id"]) == selected_leaf()
+        ]
+        if not records:
+            return None
+        timeline = sorted(
+            records,
+            key=lambda item: (
+                item["captured_at"] or item["observed_at"] or item["created_at"]
+            ),
+        )
+        cards = []
+        for item in timeline:
+            at = item["captured_at"] or item["observed_at"] or item["created_at"]
+            timing = (
+                "Captured"
+                if item["captured_at"]
+                else "Measurement date"
+                if item["observed_at"]
+                else "Uploaded"
+            )
+            day = (
+                f"Day {(at - item['emergence']) / DAY:.2f} · "
+                if item["emergence"] and timing != "Uploaded"
+                else ""
+            )
+            cards.append(
+                ui.tags.figure(
+                    photo_image(item, "Leaf progression photo"),
+                    ui.tags.figcaption(
+                        ui.tags.strong(f"{day}{timing} {date(at, zone())}"),
+                        ui.span(f"Linked length {fmt(item['length_in'], ' in')}")
+                        if item["length_in"] is not None
+                        else None,
+                        ui.span(item["caption"]) if item["caption"] else None,
+                    ),
+                )
+            )
+        return ui.tags.section(
+            ui.h2("Photo progression"),
+            ui.div(*cards, class_="photos-gallery progression-gallery"),
+            class_="analysis-panel progression-panel",
+        )
+
+    def conditions_form(local_zone):
+        return ui.tags.details(
+            ui.tags.summary("Log growing conditions"),
+            datetime_field(
+                "condition_time", "Effective date and time", local_now(local_zone)
+            ),
+            ui.input_text("condition_medium", "Growing medium (optional)"),
+            ui.input_text("condition_temperature", "Temperature in °C (optional)"),
+            ui.input_text("condition_humidity", "Relative humidity in % (optional)"),
+            ui.input_text("condition_ppfd", "Light intensity in µmol/m²/s (optional)"),
+            ui.input_text("condition_light_hours", "Light hours per day (optional)"),
+            ui.input_action_button("save_conditions", "Save conditions"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_conditions)
+    def save_conditions():
+        def operation(owner):
+            plant = selected_plant()
+            if not plant:
+                raise DomainError("Select a plant.")
+            at = local_time(input.condition_time(), zone())
+            if at > datetime.now(UTC):
+                raise DomainError(
+                    "Conditions must have an effective time at or before now."
+                )
+            service.log_care_event(
+                owner,
+                plant,
+                category="growing conditions",
+                starts_at=at,
+                attributes=conditions(
+                    input.condition_medium(),
+                    input.condition_temperature(),
+                    input.condition_humidity(),
+                    input.condition_ppfd(),
+                    input.condition_light_hours(),
+                ),
+            )
+
+        action(operation, "Growing conditions saved")
+
+    @render.ui
+    def conditions_history():
+        if not signed_in():
+            return None
+        identity.owner()
+        data = dashboard_data()
+        if not data:
+            return None
+        items = [
+            (date(row["starts_at"], zone()), condition_label(row["attributes"]))
+            for row in data["care"]
+            if row["category"] == "growing conditions"
+        ]
+        if items:
+            return ui.tags.details(
+                ui.tags.summary("Growing conditions timeline"),
+                table(["Effective time", "Conditions"], items),
+            )
 
     @render.ui
     def collection():
@@ -928,6 +1295,7 @@ def server(input, output, session):
             return ui.TagList(
                 ui.p("Start or select a leaf to log measurements."),
                 care_form(zone(), False) if selected_plant() else None,
+                conditions_form(zone()) if selected_plant() else None,
             )
         selected = next(row for row in leaves() if str(row["id"]) == selected_leaf())
         local_zone = zone()
@@ -974,6 +1342,7 @@ def server(input, output, session):
                 ui.input_action_button("undo", "Undo observation at this timestamp"),
             ),
             ui.input_action_button("save", "Save measurement", class_="primary"),
+            conditions_form(local_zone),
             ui.tags.details(
                 ui.tags.summary("Correct emergence"),
                 datetime_field(

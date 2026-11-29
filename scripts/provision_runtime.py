@@ -41,6 +41,9 @@ with psycopg.connect(url.render_as_string(hide_password=False)) as conn:
         cursor.execute(
             "GRANT EXECUTE ON FUNCTION leaflab.admit_beta(uuid, boolean, integer) TO leaflab_runtime"
         )
+        cursor.execute(
+            "REVOKE INSERT ON leaflab.species_benchmarks FROM leaflab_runtime"
+        )
         cursor.execute("REVOKE INSERT ON leaflab.species FROM leaflab_runtime")
         cursor.execute(
             "GRANT UPDATE(current) ON leaflab.measurements TO leaflab_runtime"

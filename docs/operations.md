@@ -13,3 +13,7 @@ If a provider suspends a project, resume the existing project from its dashboard
 The private `leaflab-photos` bucket contains one processed JPEG and one thumbnail for each photo. Object paths use the owner UUID and photo UUID that are in the database export. Back up these objects separately and restore them under the original keys. The Collection cover sorts by upload time, independent of when the picture was taken. The app strips embedded metadata and caps images at 2,048 pixels on the longest side.
 
 For hosted setup, create a private Supabase Storage bucket named `leaflab-photos` with a JPEG MIME restriction and an 8 MB limit. Migration 0002 creates the owner policies when applied to Supabase. The app uses the signed-in owner's existing Supabase token on the server. No AWS or service-role key is needed at runtime.
+
+## Species benchmarks
+
+Refresh snapshots with `python -m scripts.refresh_benchmarks` using the privileged migration DSN. Refresh after consent withdrawals and before a research release. The app role can read the aggregate table and cannot refresh it. Each species requires at least ten opted-in growers. A qualifying leaf has a known emergence, at least three current observations, and a confirmed final length. The displayed distribution uses one median final length per grower, so prolific growers do not dominate it. No raw grower or plant details are written to the benchmark table.

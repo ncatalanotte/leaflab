@@ -254,3 +254,100 @@ def test_research_extract_uses_only_current_consent_and_structured_fields(servic
     assert service.list_plants(first) == []
     assert len(service.list_plants(second)) == 1
     admin.dispose()
+
+
+def test_active_checklist_isolated_and_prioritizes_stable_length(service):
+    from leaflab.insights import expanding_leaves
+
+    owner = Owner(uuid4())
+    start = datetime.now(UTC) - timedelta(days=2)
+    plant = service.create_plant(
+        owner, species="Anthurium warocqueanum", nickname="Active sample"
+    )
+    leaf = service.start_leaf(owner, plant["id"], emergence=start, initial="4.0")
+    service.save_measurement(
+        owner,
+        leaf["id"],
+        observed_at=start + timedelta(hours=30),
+        original="4.05",
+        unit="in",
+        request_id=uuid4(),
+    )
+    rows = expanding_leaves(service.engine, owner)
+    assert len(rows) == 1
+    assert rows[0]["attention"] == "Check final length"
+    assert expanding_leaves(service.engine, Owner(uuid4())) == []
+
+
+def test_benchmarks_only_publish_after_ten_consented_growers(service):
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    from leaflab.beta import CONSENT_VERSION
+    from leaflab.db import insert
+    from scripts.refresh_benchmarks import refresh
+
+    url = os.environ.get("MIGRATION_DATABASE_URL")
+    if not url:
+        pytest.skip("Migration test database is required")
+    engine = create_engine(make_url(url).set(drivername="postgresql+psycopg"))
+    start = datetime.now(UTC) - timedelta(days=4)
+    with engine.connect() as conn:
+        with conn.begin() as tx:
+            for number in range(10):
+                owner = uuid4()
+                plant = insert(
+                    conn,
+                    "plants",
+                    owner_id=owner,
+                    species="Anthurium veitchii",
+                    nickname="Test",
+                )
+                leaf = insert(
+                    conn,
+                    "leaves",
+                    owner_id=owner,
+                    plant_id=plant["id"],
+                    number=1,
+                    emergence=start,
+                    stable_at=start + timedelta(days=3),
+                    status="hardened",
+                    final=5 + number,
+                )
+                for day in range(3):
+                    insert(
+                        conn,
+                        "measurements",
+                        owner_id=owner,
+                        leaf_id=leaf["id"],
+                        original="3",
+                        unit="in",
+                        precision="exact",
+                        quality="observed",
+                        length_in=3 + day,
+                        observed_at=start + timedelta(days=day),
+                        request_id=uuid4(),
+                    )
+                insert(
+                    conn,
+                    "research_choices",
+                    owner_id=owner,
+                    version=CONSENT_VERSION,
+                    opted_in=number < 9,
+                )
+            refresh(conn)
+            query = text(
+                "SELECT growers,leaves,median FROM leaflab.species_benchmarks WHERE species='Anthurium veitchii'"
+            )
+            assert conn.execute(query).first() is None
+            insert(
+                conn,
+                "research_choices",
+                owner_id=owner,
+                version=CONSENT_VERSION,
+                opted_in=True,
+            )
+            refresh(conn)
+            assert tuple(conn.execute(query).one()) == (10, 10, 9.5)
+            tx.rollback()
+    engine.dispose()

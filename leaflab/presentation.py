@@ -1,10 +1,12 @@
 from bisect import bisect_right
 from datetime import UTC, datetime
+from html import escape
 from zoneinfo import ZoneInfo
 
 import plotly.graph_objects as go
 from shiny import ui
 
+from .insights import condition_label
 from .model import metrics
 from .scoring import scored_measurements
 from .service import DAY
@@ -416,7 +418,9 @@ def plot(
         for event in data["care"]:
             start = (event["starts_at"] - origin) / DAY
             end = (event["ends_at"] - origin) / DAY if event["ends_at"] else start
-            if start > latest_day or end < -30:
+            if event["starts_at"] > datetime.now(UTC) or end < min(
+                -30, latest_day - 60
+            ):
                 continue
             if end > start:
                 fig.add_vrect(
@@ -430,6 +434,58 @@ def plot(
                 yref="paper",
                 showarrow=False,
                 yshift=15,
-                text=f"{event['category']} ({event['precision']})",
+                text=(
+                    f"Conditions: {escape(condition_label(event['attributes']))}"
+                    if event["category"] == "growing conditions"
+                    else f"{event['category']} ({event['precision']})"
+                ),
+            )
+    return fig
+
+
+def comparison_plot(series, relative=False, velocity=False):
+    label = (
+        ("Relative growth per day" if relative else "Inches per day")
+        if velocity
+        else ("Length ÷ emergence length" if relative else "Blade length (in)")
+    )
+    fig = chart_frame(label, height=350)
+    fig.update_layout(legend=dict(orientation="h", y=-0.23, font=dict(size=11)))
+    for (name, leaf, measurements), color in zip(series, ("#276649", "#79598b")):
+        if not measurements:
+            continue
+        origin = leaf["emergence"] or measurements[0]["observed_at"]
+        initial = float(measurements[0]["length_in"])
+        if relative and measurements[0]["observed_at"] != leaf["emergence"]:
+            continue
+        days = [(row["observed_at"] - origin) / DAY for row in measurements]
+        lengths = [
+            float(row["length_in"]) / (initial if relative else 1)
+            for row in measurements
+        ]
+        common = {"name": name, "line": {"color": color}, "marker": {"color": color}}
+        if velocity:
+            widths = [b - a for a, b in zip(days, days[1:])]
+            rates = [
+                (b - a) / width
+                for a, b, width in zip(lengths, lengths[1:], widths)
+                if width > 0
+            ]
+            centers = [(a + b) / 2 for a, b in zip(days, days[1:]) if b > a]
+            fig.add_scatter(
+                x=centers,
+                y=rates,
+                mode="lines+markers",
+                **common,
+                hovertemplate="Day %{x:.3f}<br>Rate %{y:.4f}<extra>%{fullData.name}</extra>",
+            )
+        else:
+            fig.add_scatter(
+                x=days,
+                y=lengths,
+                mode="lines+markers",
+                customdata=[row["precision"] for row in measurements],
+                hovertemplate="Day %{x:.3f}<br>Length %{y:.4f}<br>Timing: %{customdata}<extra>%{fullData.name}</extra>",
+                **common,
             )
     return fig

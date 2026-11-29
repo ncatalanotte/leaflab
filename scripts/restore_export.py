@@ -43,6 +43,8 @@ def restore_export(engine, owner, exported):
                     key=lambda row: (row["created_at"], bool(row["supersedes"])),
                 )
             for record in records:
+                if table == "photos":
+                    record = {"captured_at": None, **record}
                 if set(record) != columns or UUID(str(record["owner_id"])) != owner.id:
                     raise ValueError(
                         "Backup fields or owner do not match the restore destination"

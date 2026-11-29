@@ -1,4 +1,10 @@
 document.addEventListener("click", (event) => {
+  const checklist = event.target.closest("[data-log-leaf]");
+  if (checklist) {
+    Shiny.setInputValue("checklist_log", checklist.dataset.logLeaf, { priority: "event" });
+    return;
+  }
+
   const button = event.target.closest("#collection_add button");
   if (!button) return;
 

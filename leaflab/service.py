@@ -12,7 +12,8 @@ from sqlalchemy import text
 from .db import insert, one, rows, transaction
 from .domain import DomainError, inches, local_time
 from .field import record_forecast
-from .model import Reference, forecast
+from .model import Reference
+from .model_v2 import VERSION, forecast
 
 TABLES = (
     "profiles",
@@ -29,7 +30,6 @@ TABLES = (
     "field_entries",
 )
 DAY = timedelta(days=1)
-VERSION = "historical_blend_v1"
 
 
 def json_data(value):
@@ -501,7 +501,9 @@ class Service:
                 reference_lengths=ref.lengths if ref else [],
             )
             serialized = json_data(snapshot)
-            code_version = hashlib.sha256(open_model()).hexdigest()[:16]
+            code_version = hashlib.sha256(
+                open_model() + open_model("model_v2.py")
+            ).hexdigest()[:16]
             key = hashlib.sha256(
                 (VERSION + code_version + serialized).encode()
             ).hexdigest()
@@ -886,6 +888,16 @@ class Service:
                         score["days_before_plateau"] = (
                             score["actual_at"] - record["issued_at"]
                         ) / DAY
+            previous = next(
+                (
+                    row
+                    for row in history
+                    if current
+                    and row["kind"] == "official"
+                    and row["issued_at"] < current["issued_at"]
+                ),
+                None,
+            )
             return dict(
                 leaf=leaf_record,
                 actual=actual,
@@ -897,6 +909,7 @@ class Service:
                 care=care,
                 scores=scores,
                 run=runs[current["run_id"]] if current else None,
+                previous_run=runs[previous["run_id"]] if previous else None,
             )
 
     def export_owner_data(self, owner):
@@ -921,10 +934,10 @@ def decode_measurements(entries):
     ]
 
 
-def open_model():
+def open_model(filename="model.py"):
     from pathlib import Path
 
-    return Path(__file__).with_name("model.py").read_bytes()
+    return Path(__file__).with_name(filename).read_bytes()
 
 
 def export_csv(records):

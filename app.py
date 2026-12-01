@@ -16,6 +16,7 @@ from leaflab.auth import AuthError, Identity
 from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
 from leaflab.config import Config
 from leaflab.db import engine_for
+from leaflab.diagnostics import replay_fit, revision_reasons
 from leaflab.domain import DomainError, local_time
 from leaflab.field_ui import panel as field_panel
 from leaflab.field_ui import register as register_field
@@ -27,6 +28,7 @@ from leaflab.insights import (
     expanding_leaves,
 )
 from leaflab.model import curve, metrics
+from leaflab.model_v2 import VERSION as FORECAST_VERSION
 from leaflab.photos import Photos
 from leaflab.presentation import (
     comparison_curves,
@@ -588,6 +590,7 @@ def server(input, output, session):
                             class_="chart-heading",
                         ),
                         ui.output_ui("residual_summary"),
+                        ui.output_ui("model_diagnostics"),
                         ui.div(
                             id="residuals",
                             class_="leaf-chart",
@@ -2077,6 +2080,128 @@ def server(input, output, session):
                     name: json.loads(chart.to_json()) for name, chart in charts.items()
                 }
             },
+        )
+
+    @render.ui
+    def model_diagnostics():
+        if not signed_in():
+            return None
+        data = dashboard_data()
+        if not data or not data["run"]:
+            return None
+        run, previous = data["run"], data["previous_run"]
+        fit, prior_fit = replay_fit(run), replay_fit(previous)
+        current = data["current"]
+        reasons = revision_reasons(run, previous, fit, prior_fit)
+        fields = [
+            ("Model", f"{run['version']} · {run['code_version']}"),
+            ("Issued", date(run["issued_at"], zone())),
+            (
+                "Reference",
+                (run["snapshot"].get("reference") or {}).get("specimen", "—"),
+            ),
+            ("Issued endpoint", fmt(current["endpoint"], " in")),
+            ("Issued plateau", fmt(current["plateau"], " days")),
+            ("Confidence label", current["confidence"]),
+        ]
+        diagnostics = []
+        if fit:
+            lo, hi = fit["bounds"]
+            active = [
+                f"{parameter} at the {'lower' if side < 0 else 'upper'} bound"
+                for parameter, side in zip(("Endpoint", "Duration"), fit["active_mask"])
+                if side
+            ]
+            fields.extend(
+                [
+                    ("Fitted endpoint", fmt(fit["fitted"], " in", 4)),
+                    (
+                        "Fitted expansion duration",
+                        fmt(fit["duration"], " days", 4)
+                        + (" · optimized" if fit["unlocked"] else " · fixed"),
+                    ),
+                    ("Baseline prior", fmt(fit["baseline"], " in", 4)),
+                    ("Square prior", fmt(fit["allometry"], " in", 4)),
+                    ("Combined prior", fmt(fit["prior"], " in", 4)),
+                    (
+                        "Fit / prior blend",
+                        f"{fit['weight']:.2%} / {1 - fit['weight']:.2%}",
+                    ),
+                    (
+                        "Endpoint after blend, before rounding",
+                        fmt(fit["blended"], " in", 4),
+                    ),
+                    (
+                        "Next-length velocity blend",
+                        f"{fit['recent_velocity_weight']:.0%} recent / {1 - fit['recent_velocity_weight']:.0%} reference when both slopes are available before plateau",
+                    ),
+                    ("Endpoint rounding increment", fmt(fit["quantum"], " in", 4)),
+                    ("Endpoint bounds", f"{lo[0]:.6f} to {hi[0]:.4f} in"),
+                    ("Duration bounds", f"{lo[1]:.4f} to {hi[1]:.4f} days"),
+                    (
+                        "Bound status",
+                        ", ".join(active) or "No fitted parameter at a bound",
+                    ),
+                    ("Soft-L1 objective", fmt(fit["cost"], digits=4)),
+                ]
+            )
+            if "duration_scale" in fit:
+                fields.extend(
+                    [
+                        ("Fit status", fit["status"]),
+                        ("Duration information", f"{fit['duration_information']:.2%}"),
+                        (
+                            "Duration regularization",
+                            f"{fit['duration_anchor']:.3f} day anchor · {fit['duration_scale']:.3f} day scale",
+                        ),
+                    ]
+                )
+            diagnostics = [
+                ui.h4("Observation fit residuals"),
+                table(
+                    ["Day", "Observed (in)", "Fitted (in)", "Observed − fitted (in)"],
+                    [
+                        [
+                            f"{day:.3f}",
+                            f"{actual:.4f}",
+                            f"{modeled:.4f}",
+                            f"{actual - modeled:+.4f}",
+                        ]
+                        for day, actual, modeled in fit["residuals"]
+                    ],
+                ),
+                ui.h4("Alternative durations"),
+                ui.p(
+                    "Each row refits the endpoint with duration held at the stated value. These are sensitivity checks. Use Explore a scenario to plot a chosen pair."
+                ),
+                table(
+                    [
+                        "Fixed duration (days)",
+                        "Fitted endpoint (in)",
+                        "Soft-L1 objective",
+                    ],
+                    [
+                        [f"{duration:.3f}", f"{final:.4f}", f"{cost:.4f}"]
+                        for duration, final, cost in fit["scenarios"]
+                    ],
+                ),
+            ]
+        return ui.tags.details(
+            ui.tags.summary("Model diagnostics"),
+            ui.p(
+                "Fit diagnostics saved at forecast issuance."
+                if run["version"] == FORECAST_VERSION
+                else "Replayed from the archived inputs and checked against the stored pre-rounding endpoint."
+            )
+            if fit
+            else ui.p(
+                "This archive has no reproducible reference fit. Issued values are shown below."
+            ),
+            table(["Parameter", "Value"], fields),
+            ui.h4("Changes since the preceding forecast"),
+            ui.tags.ul(*(ui.tags.li(reason) for reason in reasons)),
+            *diagnostics,
+            class_="analysis-panel",
         )
 
     @render.ui

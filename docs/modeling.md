@@ -11,3 +11,22 @@ The next measurement combines the duration-weighted mean of up to three recent i
 A scenario range is an exploration of possible endpoints, not a confidence interval. Low and provisional confidence labels depend on data volume and elapsed days. A flat forecast says nothing about tissue hardening.
 
 Scores match eligible observations to stored future targets. Original signed error uses the archived prediction. Aligned error interpolates the archived curve at the actual observation time. Approximate-time outcomes and legacy forecasts with unverified ordering do not enter the aggregate. Small samples are descriptive.
+
+`historical_blend_v2` fits endpoint and duration together whenever a reference
+and emergence measurement are available. It anchors duration to the reference
+duration, raised to the feasible lower bound if needed, with a quadratic penalty.
+The penalty scale ranges from 2% to 20% of reference duration. It increases
+continuously with reference coverage and with shape sensitivity to duration
+after removing the component explained by an endpoint change. Sensitivity uses
+a symmetric finite window around reference duration so crossing a reference knot
+does not abruptly change the penalty. The optimizer checks three starting
+durations and chooses the lowest objective among converged fits.
+
+Forecast issuance stores fit diagnostics, including the regularization scale,
+fit residuals, active bounds, endpoint blend and fixed-duration alternatives.
+The alternatives are sensitivity checks. The confidence label uses duration
+information and the observation count and is qualitative. The endpoint floor is
+the largest observation in the current cycle. Previous forecasts place no floor
+on the new endpoint. Archived v1 evidence stays immutable and can still be
+selected in the Dashboard. Existing forecasts switch versions when a new
+forecast is calculated.

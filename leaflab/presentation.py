@@ -1,6 +1,7 @@
 from bisect import bisect_right
 from datetime import UTC, datetime
 from html import escape
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import plotly.graph_objects as go
@@ -225,6 +226,20 @@ def residual_plot(data, mode):
     return fig
 
 
+def velocity_intervals(days, lengths):
+    """Yield intervals that are distinguishable at timestamp resolution."""
+    resolution = datetime.resolution / DAY
+    for index, (left, right, start, end) in enumerate(
+        zip(days, days[1:], lengths, lengths[1:])
+    ):
+        width = right - left
+        if not isfinite(width) or width < resolution / 2:
+            continue
+        rate = (end - start) / width
+        if isfinite(rate):
+            yield index, left + width / 2, width, rate
+
+
 def plot(
     data, zone, alternate=None, normalize=False, velocity=False, care=False, view="full"
 ):
@@ -260,19 +275,20 @@ def plot(
         )
 
     def bars(xs, ys, labels, name, color):
-        centers = [(a + b) / 2 for a, b in zip(xs, xs[1:])]
-        widths = [b - a for a, b in zip(xs, xs[1:])]
-        rates = [(b - a) / w for a, b, w in zip(ys, ys[1:], widths)]
+        intervals = list(velocity_intervals(xs, ys))
+        if not intervals:
+            return []
         fig.add_bar(
-            x=centers,
-            y=rates,
-            width=widths,
+            x=[center for _, center, _, _ in intervals],
+            y=[rate for _, _, _, rate in intervals],
+            width=[width for _, _, width, _ in intervals],
             name=name,
             marker_color=color,
             opacity=0.65,
-            text=labels,
+            text=[labels[index] for index, _, _, _ in intervals],
             hovertemplate="%{text}<br>%{y:.4f} in/day<extra></extra>",
         )
+        return [rate for _, _, _, rate in intervals]
 
     actual_x = [row["day"] for row in observed]
     actual_y = [row["length"] for row in observed]
@@ -319,20 +335,14 @@ def plot(
         if normalize and initial and ref_y:
             ref_y = [y * initial / ref_y[0] for y in ref_y]
         if velocity:
-            bars(
+            rates = bars(
                 ref_x,
                 ref_y,
                 ["Reference interval mean"] * (len(ref_x) - 1),
                 label,
                 "#838984",
             )
-            peak = max(
-                (
-                    (b - a) / (d - c)
-                    for a, b, c, d in zip(ref_y, ref_y[1:], ref_x, ref_x[1:])
-                ),
-                default=None,
-            )
+            peak = max(rates, default=None)
             if peak is not None:
                 fig.add_hline(
                     y=peak, line_dash="dot", annotation_text="Reference peak interval"
@@ -465,16 +475,10 @@ def comparison_plot(series, relative=False, velocity=False):
         ]
         common = {"name": name, "line": {"color": color}, "marker": {"color": color}}
         if velocity:
-            widths = [b - a for a, b in zip(days, days[1:])]
-            rates = [
-                (b - a) / width
-                for a, b, width in zip(lengths, lengths[1:], widths)
-                if width > 0
-            ]
-            centers = [(a + b) / 2 for a, b in zip(days, days[1:]) if b > a]
+            intervals = list(velocity_intervals(days, lengths))
             fig.add_scatter(
-                x=centers,
-                y=rates,
+                x=[center for _, center, _, _ in intervals],
+                y=[rate for _, _, _, rate in intervals],
                 mode="lines+markers",
                 **common,
                 hovertemplate="Day %{x:.3f}<br>Rate %{y:.4f}<extra>%{fullData.name}</extra>",

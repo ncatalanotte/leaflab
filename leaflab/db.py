@@ -27,7 +27,8 @@ def transaction(engine, owner: Owner, snapshot=False):
             conn.execute(
                 text(
                     "SELECT set_config('leaflab.owner_id', :identity, true), "
-                    "set_config('TimeZone', 'UTC', true)"
+                    "set_config('TimeZone', 'UTC', true), "
+                    "set_config('extra_float_digits', '3', true)"
                 ),
                 {"identity": str(owner.id)},
             )

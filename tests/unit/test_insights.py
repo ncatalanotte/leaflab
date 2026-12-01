@@ -36,3 +36,37 @@ def test_comparison_aligns_emergence_and_uses_interval_rates():
     assert not comparison_plot(
         [("Leaf 2", {"emergence": None}, measurements)], True
     ).data
+
+
+def test_dashboard_velocity_omits_coincident_forecast_points():
+    from datetime import UTC, datetime
+    from math import nextafter
+
+    from leaflab.presentation import plot
+
+    observed_at = datetime(2026, 1, 1, tzinfo=UTC)
+    points = [(0, 2), (1, 3), (1, 3), (nextafter(1, 2), 3), (2, 4)]
+    data = {
+        "leaf": {"emergence": observed_at, "hardened_at": None},
+        "actual": [
+            {
+                "observed_at": observed_at,
+                "length_in": 2,
+                "quality": "observed",
+                "precision": "exact",
+            }
+        ],
+        "reference": None,
+        "current": None,
+        "points": [
+            {"day": day, "length_in": length, "kind": "official"}
+            for day, length in points
+        ],
+    }
+    modeled = plot(data, "UTC", velocity=True).data[0]
+    assert list(modeled.x) == [0.5, 1.5]
+    assert list(modeled.y) == pytest.approx([1, 1])
+    assert all(width > 0 for width in modeled.width)
+    scenario = plot(data, "UTC", alternate=points, velocity=True).data[0]
+    assert scenario.name == "Scenario velocity"
+    assert len(scenario.text) == len(scenario.y) == 2

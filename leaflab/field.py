@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from .db import insert, one, rows, transaction
-from .domain import DomainError
+from .domain import DomainError, split_at_damage
 
 DAY = timedelta(days=1)
 MILESTONES = ("Cataphyll opening", "First unfurling", "Color shift", "Hardening")
@@ -250,6 +250,13 @@ class Field:
                     "Enable research participation in Settings before contributing."
                 )
             item = self.service._lock(conn, owner, identifier(leaf, "a leaf"))
+            _, damaged = split_at_damage(self.service._active(conn, owner, item["id"]))
+            if damaged and (
+                not item["stable_at"] or damaged[0]["observed_at"] <= item["stable_at"]
+            ):
+                raise DomainError(
+                    "This cycle was damaged before reaching stable length."
+                )
             if (
                 item["status"] not in {"hardened", "length_stable"}
                 or item["final_quality"] != "observed"

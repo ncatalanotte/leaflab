@@ -11,7 +11,7 @@ from shiny import reactive, render, ui
 from starlette.exceptions import HTTPException
 
 from .auth import AuthError
-from .domain import DomainError, local_time
+from .domain import DomainError, local_time, split_at_damage
 from .field import (
     DAY,
     LOSSES,
@@ -834,14 +834,17 @@ def register(
             plant,
             leaf if kind in {"forecast", "milestone", "loss"} else None,
         )
-        if kind == "forecast" and leaf:
-            return forecast_table(leaf, entries)
-        if kind == "next" and leaf:
-            return ui.p(
-                next_measurement(
-                    leaf, service.get_active_measurements(identity.owner(), leaf["id"])
-                )
+        if kind in {"forecast", "next"} and leaf:
+            actual, damaged = split_at_damage(
+                service.get_active_measurements(identity.owner(), leaf["id"])
             )
+            if damaged:
+                return ui.p(
+                    "Tip damage recorded. Intact-blade forecasts and expansion reminders are paused for this leaf."
+                )
+            if kind == "forecast":
+                return forecast_table(leaf, entries)
+            return ui.p(next_measurement(leaf, actual))
         if kind == "detective" and leaf:
             owner = identity.owner()
             signals = anomalies(

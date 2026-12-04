@@ -25,6 +25,9 @@ def expanding_leaves(engine, owner, now=None):
             conn,
             """SELECT l.id, l.plant_id, l.number, p.nickname,
             latest.observed_at AS last_at, latest.length_in AS last_length,
+            EXISTS (SELECT 1 FROM leaflab.measurements damage WHERE damage.owner_id=l.owner_id
+                AND damage.leaf_id=l.id AND damage.current AND NOT damage.voided
+                AND damage.blade_state='tip broken') AS damaged,
             EXISTS (SELECT 1 FROM leaflab.measurements prior
                 WHERE prior.owner_id=l.owner_id AND prior.leaf_id=l.id
                 AND prior.current AND NOT prior.voided
@@ -43,7 +46,9 @@ def expanding_leaves(engine, owner, now=None):
         )
     for item in items:
         item["attention"] = (
-            "Check final length"
+            "Tip damaged · Forecast paused"
+            if item["damaged"]
+            else "Check final length"
             if item["stable_length"]
             else "First reading due"
             if not item["last_at"]

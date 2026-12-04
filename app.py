@@ -17,7 +17,7 @@ from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
 from leaflab.config import Config
 from leaflab.db import engine_for
 from leaflab.diagnostics import replay_fit, revision_reasons
-from leaflab.domain import DomainError, local_time
+from leaflab.domain import DomainError, local_time, split_at_damage
 from leaflab.field_ui import panel as field_panel
 from leaflab.field_ui import register as register_field
 from leaflab.insights import (
@@ -940,7 +940,7 @@ def server(input, output, session):
             (
                 f"{items[key]['nickname']} · Leaf {items[key]['number']}",
                 items[key],
-                service.get_active_measurements(owner, key),
+                split_at_damage(service.get_active_measurements(owner, key))[0],
             )
             for key in selected
             if key in items
@@ -1396,6 +1396,9 @@ def server(input, output, session):
                 ),
                 ui.input_action_button("undo", "Undo observation at this timestamp"),
             ),
+            ui.input_checkbox(
+                "tip_broken", "Tip broke off (measure the remaining blade)"
+            ),
             ui.input_action_button("save", "Save measurement", class_="primary"),
             conditions_form(local_zone),
             ui.tags.details(
@@ -1476,6 +1479,7 @@ def server(input, output, session):
                         "There is no current observation at this timestamp"
                     )
                 original, unit = existing["original"], existing["unit"]
+            blade_state = "tip broken" if input.tip_broken() else input.blade()
             fingerprint = (
                 selected_leaf(),
                 observed,
@@ -1483,7 +1487,7 @@ def server(input, output, session):
                 unit,
                 input.precision(),
                 input.quality(),
-                input.blade(),
+                blade_state,
                 input.measurement_notes(),
                 bool(undo),
                 input.replace(),
@@ -1500,7 +1504,7 @@ def server(input, output, session):
                 request_id=request.get(),
                 precision=input.precision(),
                 quality=input.quality(),
-                blade_state=input.blade(),
+                blade_state=blade_state,
                 notes=input.measurement_notes(),
                 replace=input.replace() or undo,
                 confirm=input.confirm(),
@@ -1518,7 +1522,14 @@ def server(input, output, session):
         invalidate()
         try:
             rerun(owner)
-            set_notice("Observation withdrawn" if undo else "Measurement saved")
+            if undo:
+                set_notice("Observation withdrawn")
+            elif blade_state == "tip broken":
+                set_notice(
+                    "Damaged length saved. Intact-length forecasts are paused for this leaf."
+                )
+            else:
+                set_notice("Measurement saved")
         except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
             set_notice("Measurement saved. Forecast unavailable. Retry from Dashboard.")
         ui.update_navset("navigation", selected="Dashboard")
@@ -1769,6 +1780,8 @@ def server(input, output, session):
         specimen = next(
             (item for item in plants() if str(item["id"]) == selected_plant()), None
         )
+        damage = data["damaged_measurements"]
+        remaining = damage[-1] if damage else None
         overview = ui.TagList(
             ui.div(
                 ui.div(
@@ -1790,17 +1803,27 @@ def server(input, output, session):
             ),
             ui.div(
                 ui.tags.article(
-                    ui.h2("Current length"),
+                    ui.h2("Remaining blade length" if remaining else "Current length"),
                     ui.div(
-                        fmt(latest["length"], " in") if latest else "—",
+                        fmt(float(remaining["length_in"]), " in")
+                        if remaining
+                        else fmt(latest["length"], " in")
+                        if latest
+                        else "—",
                         class_="forecast-value",
                     ),
                     ui.p(
-                        date(data["actual"][-1]["observed_at"], zone())
+                        date(remaining["observed_at"], zone())
+                        if remaining
+                        else date(data["actual"][-1]["observed_at"], zone())
                         if latest
                         else "No observations"
                     ),
-                    ui.p(f"Day {latest['day']:.3f} · {data['actual'][-1]['precision']}")
+                    ui.p("Tip damage")
+                    if remaining
+                    else ui.p(
+                        f"Day {latest['day']:.3f} · {data['actual'][-1]['precision']}"
+                    )
                     if latest
                     else None,
                     class_="forecast current-reading",
@@ -1808,10 +1831,19 @@ def server(input, output, session):
                 ui.tags.article(
                     ui.h2("Projected final blade length"),
                     archive_note,
+                    ui.p(
+                        "Tip damage recorded. The current intact-length forecast is paused. Earlier forecasts remain in Forecast snapshot.",
+                        class_="analysis-note",
+                    )
+                    if data["damaged_measurements"]
+                    else None,
                     ui.div(fmt(official, " in"), class_="forecast-value"),
                     ui.p(
                         diagnostic.get(
-                            "diagnostic", "Save an observation or retry the forecast."
+                            "diagnostic",
+                            "Forecast paused"
+                            if remaining
+                            else "Save an observation or retry the forecast.",
                         )
                         if official is None
                         else f"{current['confidence'].capitalize()} confidence"
@@ -2352,6 +2384,22 @@ def server(input, output, session):
                     ],
                 ),
             ),
+            ui.tags.details(
+                ui.tags.summary("Damaged blade readings"),
+                table(
+                    ["Time", "Remaining length (in)", "Notes"],
+                    [
+                        [
+                            date(row["observed_at"], zone(), row["precision"]),
+                            fmt(float(row["length_in"])),
+                            row["notes"] or "—",
+                        ]
+                        for row in data["damaged_measurements"]
+                    ],
+                ),
+            )
+            if data["damaged_measurements"]
+            else None,
             ui.tags.details(
                 ui.tags.summary("Observation log"),
                 table(

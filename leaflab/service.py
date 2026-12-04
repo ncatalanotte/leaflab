@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from .db import insert, one, rows, transaction
-from .domain import DomainError, inches, local_time
+from .domain import DomainError, inches, local_time, split_at_damage
 from .field import record_forecast
 from .model import Reference
 from .model_v2 import VERSION, forecast
@@ -235,7 +235,14 @@ class Service:
             if (
                 not confirm
                 and not void
-                and (length > 100 or (prior and length < prior["length_in"]))
+                and (
+                    length > 100
+                    or (
+                        prior
+                        and length < prior["length_in"]
+                        and blade_state != "tip broken"
+                    )
+                )
             ):
                 raise DomainError("Confirm the unusual length or decrease to save")
             matched = next(
@@ -276,7 +283,9 @@ class Service:
                 supersedes=superseded["id"] if superseded else None,
                 voided=void,
             )
-            record_forecast(conn, owner, item, self._active(conn, owner, leaf))
+            intact, damaged = split_at_damage(self._active(conn, owner, leaf))
+            if not damaged:
+                record_forecast(conn, owner, item, intact)
             return saved
 
     def correct_measurement(self, owner, leaf, **values):
@@ -428,7 +437,14 @@ class Service:
             p=leaf["plant_id"],
         )
         for candidate in candidates:
-            actual = self._active(conn, owner, candidate["id"])
+            actual, damaged = split_at_damage(
+                self._active(conn, owner, candidate["id"])
+            )
+            if damaged and (
+                not candidate["stable_at"]
+                or damaged[0]["observed_at"] <= candidate["stable_at"]
+            ):
+                continue
             if len(actual) < 3 or actual[0]["observed_at"] != candidate["emergence"]:
                 continue
             all_anchors = actual
@@ -464,8 +480,12 @@ class Service:
     def run_forecast(self, owner, leaf, zone, preferred="21:30", target=None):
         with transaction(self.engine, owner) as conn:
             item = self._lock(conn, owner, leaf)
-            actual = self._active(conn, owner, leaf)
-            if not actual or item["status"] in {"aborted", "hardened", "pre_emergence"}:
+            actual, damaged = split_at_damage(self._active(conn, owner, leaf))
+            if (
+                damaged
+                or not actual
+                or item["status"] in {"aborted", "hardened", "pre_emergence"}
+            ):
                 return None
             latest = actual[-1]["observed_at"]
             now = datetime.now(UTC)
@@ -636,7 +656,7 @@ class Service:
 
         with transaction(self.engine, owner) as conn:
             item = self._lock(conn, owner, leaf)
-            actual = self._active(conn, owner, leaf)
+            actual, damaged = split_at_damage(self._active(conn, owner, leaf))
             history = self._records(
                 conn,
                 owner,
@@ -683,6 +703,7 @@ class Service:
                             )
                 if (
                     item["stable_at"]
+                    and (not damaged or item["stable_at"] < damaged[0]["observed_at"])
                     and item["final"]
                     and record["endpoint"]
                     and record["issued_at"] < item["stable_at"]
@@ -758,7 +779,7 @@ class Service:
             leaf_rows = self._records(conn, owner, "leaves", "AND id=:l", l=leaf)
             if not leaf_rows:
                 raise DomainError("Select a leaf")
-            actual = self._active(conn, owner, leaf)
+            actual, damaged = split_at_damage(self._active(conn, owner, leaf))
             history = self._records(
                 conn,
                 owner,
@@ -786,6 +807,8 @@ class Service:
                 ),
                 None,
             )
+            if damaged:
+                current = None
             if (
                 current
                 and runs[current["run_id"]]["snapshot"].get("status")
@@ -901,6 +924,7 @@ class Service:
             return dict(
                 leaf=leaf_record,
                 actual=actual,
+                damaged_measurements=damaged,
                 history=history,
                 current=current,
                 points=points,

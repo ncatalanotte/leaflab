@@ -36,6 +36,18 @@ QUERY = text("""
     WHERE c.opted_in AND c.version=:version
       AND m.current AND NOT m.voided AND l.emergence IS NOT NULL
       AND m.observed_at >= l.emergence
+      AND NOT EXISTS (
+          SELECT 1 FROM leaflab.measurements damage
+          WHERE damage.owner_id=l.owner_id AND damage.leaf_id=l.id
+            AND damage.current AND NOT damage.voided AND damage.blade_state='tip broken'
+            AND (l.stable_at IS NULL OR damage.observed_at <= l.stable_at)
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM leaflab.measurements damage
+          WHERE damage.owner_id=l.owner_id AND damage.leaf_id=l.id AND damage.current
+            AND NOT damage.voided AND damage.blade_state='tip broken'
+            AND damage.observed_at <= m.observed_at
+      )
     ORDER BY p.owner_id, p.id, l.id, m.observed_at
 """)
 

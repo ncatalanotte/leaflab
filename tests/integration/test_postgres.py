@@ -351,3 +351,57 @@ def test_benchmarks_only_publish_after_ten_consented_growers(service):
             assert tuple(conn.execute(query).one()) == (10, 10, 9.5)
             tx.rollback()
     engine.dispose()
+
+
+def test_tip_damage_keeps_reading_and_freezes_intact_forecasts(service):
+    owner = Owner(uuid4())
+    plant = service.create_plant(
+        owner, species="Anthurium synthetic", nickname="Damage test"
+    )
+    now = datetime.now(UTC)
+    leaf = service.start_leaf(
+        owner, plant["id"], emergence=now - timedelta(days=4), initial="7"
+    )
+    leaf_id = leaf["id"]
+    service.save_measurement(
+        owner,
+        leaf_id,
+        observed_at=now - timedelta(days=2),
+        original="9",
+        unit="in",
+        request_id=uuid4(),
+    )
+    issued = service.run_forecast(owner, leaf_id, "UTC", target=now + timedelta(days=1))
+    assert issued["next_length"] is not None
+    damage = service.save_measurement(
+        owner,
+        leaf_id,
+        observed_at=now - timedelta(hours=1),
+        original="8.5",
+        unit="in",
+        blade_state="tip broken",
+        request_id=uuid4(),
+    )
+    assert service.get_active_measurements(owner, leaf_id)[-1]["id"] == damage["id"]
+    assert service.run_forecast(owner, leaf_id, "UTC") is None
+    dashboard = service.get_dashboard(owner, leaf_id)
+    assert dashboard["current"] is None
+    assert dashboard["damaged_measurements"] == [damage]
+    assert len(dashboard["actual"]) == 2
+    archived = service.get_dashboard(owner, leaf_id, str(issued["id"]))
+    assert archived["current"] == issued
+    assert len(archived["actual"]) == 2
+    assert service.get_forecast_history(owner, leaf_id) == [issued]
+    later = service.save_measurement(
+        owner,
+        leaf_id,
+        observed_at=now - timedelta(minutes=1),
+        original="8.6",
+        unit="in",
+        request_id=uuid4(),
+    )
+    assert (
+        service.get_dashboard(owner, leaf_id)["damaged_measurements"][-1]["id"]
+        == later["id"]
+    )
+    assert service.run_forecast(owner, leaf_id, "UTC") is None

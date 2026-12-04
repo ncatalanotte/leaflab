@@ -55,3 +55,16 @@ def inches(value, unit="in"):
         return result
     except (ArithmeticError, ValueError):
         raise DomainError("Enter a positive length, such as 6.25 or 6 1/4") from None
+
+
+def split_at_damage(measurements):
+    """Separate intact blade lengths from readings beginning with documented damage."""
+    index = next(
+        (
+            i
+            for i, row in enumerate(measurements)
+            if row.get("blade_state") == "tip broken"
+        ),
+        len(measurements),
+    )
+    return measurements[:index], measurements[index:]

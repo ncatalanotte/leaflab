@@ -20,6 +20,12 @@ AGGREGATE = text("""
         JOIN leaflab.leaves l ON l.owner_id=p.owner_id AND l.plant_id=p.id
         WHERE c.opted_in AND c.version=:version AND l.status IN ('length_stable','hardened')
           AND l.emergence IS NOT NULL AND l.stable_at >= l.emergence AND l.final IS NOT NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM leaflab.measurements damage
+          WHERE damage.owner_id=l.owner_id AND damage.leaf_id=l.id
+            AND damage.current AND NOT damage.voided AND damage.blade_state='tip broken'
+            AND (l.stable_at IS NULL OR damage.observed_at <= l.stable_at)
+      )
           AND EXISTS (
               SELECT 1 FROM leaflab.measurements m
               WHERE m.owner_id=l.owner_id AND m.leaf_id=l.id AND m.current AND NOT m.voided

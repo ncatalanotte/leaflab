@@ -840,7 +840,7 @@ def register(
             )
             if damaged:
                 return ui.p(
-                    "Tip damage recorded. Intact-blade forecasts and expansion reminders are paused for this leaf."
+                    "Tip damage recorded. Check the Dashboard for the remaining-blade forecast and continue measuring to the broken edge."
                 )
             if kind == "forecast":
                 return forecast_table(leaf, entries)

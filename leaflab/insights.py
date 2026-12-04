@@ -46,7 +46,7 @@ def expanding_leaves(engine, owner, now=None):
         )
     for item in items:
         item["attention"] = (
-            "Tip damaged · Forecast paused"
+            "Tip damaged · Track remaining blade"
             if item["damaged"]
             else "Check final length"
             if item["stable_length"]

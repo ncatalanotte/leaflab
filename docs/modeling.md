@@ -30,3 +30,13 @@ the largest observation in the current cycle. Previous forecasts place no floor
 on the new endpoint. Archived v1 evidence stays immutable and can still be
 selected in the Dashboard. Existing forecasts switch versions when a new
 forecast is calculated.
+
+Tip damage starts a separate remaining-blade estimate. The latest intact
+forecast issued before the first recorded break stays visible on the Dashboard.
+The first estimate is the measured remaining blade plus the growth that the
+archived curve still projects. Subsequent readings adjust projected remaining
+growth using observed versus expected gain since the break, weighted by the
+observation span and amount of expected growth. A separately marked new break
+resets this comparison. After the reference curve plateaus, the estimate
+tracks the last measured remaining length until a final length is confirmed.
+Damaged readings stay out of the intact model and its scores.

@@ -1526,7 +1526,7 @@ def server(input, output, session):
                 set_notice("Observation withdrawn")
             elif blade_state == "tip broken":
                 set_notice(
-                    "Damaged length saved. Intact-length forecasts are paused for this leaf."
+                    "Damaged length saved. See the Dashboard for the remaining-blade forecast."
                 )
             else:
                 set_notice("Measurement saved")
@@ -1782,6 +1782,43 @@ def server(input, output, session):
         )
         damage = data["damaged_measurements"]
         remaining = damage[-1] if damage else None
+        damaged_projection = data["remaining_forecast"]
+        pre_break = data["pre_break"]
+        damage_cards = (
+            (
+                ui.tags.article(
+                    ui.h2("Projected final remaining length"),
+                    ui.div(
+                        fmt(damaged_projection["endpoint"], " in"),
+                        class_="forecast-value",
+                    ),
+                    ui.p(damaged_projection["status"]),
+                    ui.p(
+                        f"Started at {damaged_projection['start_length']:.2f} in · "
+                        f"{damaged_projection['followups']} follow-up readings"
+                    ),
+                    class_="forecast forecast-projection",
+                ),
+                ui.tags.article(
+                    ui.h2("Intact forecast before the break"),
+                    ui.div(
+                        fmt(pre_break["endpoint"], " in") if pre_break else "—",
+                        class_="forecast-value",
+                    ),
+                    ui.p(
+                        date(pre_break["issued_at"], zone())
+                        if pre_break
+                        else "No intact endpoint forecast was issued before the break."
+                    ),
+                    ui.p(
+                        "Open Forecast snapshot to review earlier forecasts and their curves."
+                    ),
+                    class_="forecast forecast-next",
+                ),
+            )
+            if damaged_projection and not archived
+            else ()
+        )
         overview = ui.TagList(
             ui.div(
                 ui.div(
@@ -1828,60 +1865,76 @@ def server(input, output, session):
                     else None,
                     class_="forecast current-reading",
                 ),
-                ui.tags.article(
-                    ui.h2("Projected final blade length"),
-                    archive_note,
-                    ui.p(
-                        "Tip damage recorded. The current intact-length forecast is paused. Earlier forecasts remain in Forecast snapshot.",
-                        class_="analysis-note",
+                *damage_cards,
+                *(
+                    (
+                        ui.tags.article(
+                            ui.h2("Projected final blade length"),
+                            archive_note,
+                            ui.p(
+                                "Tip damage recorded. The archived intact forecast describes the original blade. The live Dashboard shows the remaining-blade projection.",
+                                class_="analysis-note",
+                            )
+                            if data["damaged_measurements"]
+                            else None,
+                            ui.div(fmt(official, " in"), class_="forecast-value"),
+                            ui.p(
+                                diagnostic.get(
+                                    "diagnostic",
+                                    "Forecast paused"
+                                    if remaining
+                                    else "Save an observation or retry the forecast.",
+                                )
+                                if official is None
+                                else f"{current['confidence'].capitalize()} confidence"
+                            ),
+                            ui.p(
+                                "Scenario range (in) ",
+                                fmt(current["lower_bound"]),
+                                "–",
+                                fmt(current["upper_bound"]),
+                            )
+                            if current.get("lower_bound") is not None
+                            else None,
+                            ui.p(
+                                f"Previous {fmt(previous['endpoint'], ' in')} · {float(delta):+.2f} in "
+                                f"({float(delta / previous['endpoint'] * 100):+.1f}%)"
+                            )
+                            if delta is not None
+                            else None,
+                            ui.p(
+                                "Projected multiplier ",
+                                fmt(float(official) / initial, "×"),
+                            )
+                            if initial and official
+                            else None,
+                            class_="forecast forecast-projection",
+                        ),
+                        ui.tags.article(
+                            ui.h2("Next measurement"),
+                            ui.div(fmt(target, " in"), class_="forecast-value"),
+                            ui.p(
+                                date(current.get("target"), zone())
+                                if target is not None
+                                else "Insufficient observations"
+                            ),
+                            ui.p(
+                                "Expected gain ",
+                                fmt(float(target) - latest["length"], " in"),
+                            )
+                            if latest and target is not None
+                            else None,
+                            ui.p(
+                                "Strict +24h from latest ",
+                                fmt(diagnostic["plus_24"], " in"),
+                            )
+                            if diagnostic.get("plus_24") is not None
+                            else None,
+                            class_="forecast forecast-next",
+                        ),
                     )
-                    if data["damaged_measurements"]
-                    else None,
-                    ui.div(fmt(official, " in"), class_="forecast-value"),
-                    ui.p(
-                        diagnostic.get(
-                            "diagnostic",
-                            "Forecast paused"
-                            if remaining
-                            else "Save an observation or retry the forecast.",
-                        )
-                        if official is None
-                        else f"{current['confidence'].capitalize()} confidence"
-                    ),
-                    ui.p(
-                        "Scenario range (in) ",
-                        fmt(current["lower_bound"]),
-                        "–",
-                        fmt(current["upper_bound"]),
-                    )
-                    if current.get("lower_bound") is not None
-                    else None,
-                    ui.p(
-                        f"Previous {fmt(previous['endpoint'], ' in')} · {float(delta):+.2f} in "
-                        f"({float(delta / previous['endpoint'] * 100):+.1f}%)"
-                    )
-                    if delta is not None
-                    else None,
-                    ui.p("Projected multiplier ", fmt(float(official) / initial, "×"))
-                    if initial and official
-                    else None,
-                    class_="forecast forecast-projection",
-                ),
-                ui.tags.article(
-                    ui.h2("Next measurement"),
-                    ui.div(fmt(target, " in"), class_="forecast-value"),
-                    ui.p(
-                        date(current.get("target"), zone())
-                        if target is not None
-                        else "Insufficient observations"
-                    ),
-                    ui.p("Expected gain ", fmt(float(target) - latest["length"], " in"))
-                    if latest and target is not None
-                    else None,
-                    ui.p("Strict +24h from latest ", fmt(diagnostic["plus_24"], " in"))
-                    if diagnostic.get("plus_24") is not None
-                    else None,
-                    class_="forecast forecast-next",
+                    if not damage_cards
+                    else ()
                 ),
                 class_="headlines",
             ),

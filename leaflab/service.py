@@ -14,6 +14,7 @@ from .domain import DomainError, inches, local_time, split_at_damage
 from .field import record_forecast
 from .model import Reference
 from .model_v2 import VERSION, forecast
+from .remaining import remaining_forecast
 
 TABLES = (
     "profiles",
@@ -787,6 +788,41 @@ class Service:
                 "AND leaf_id=:l ORDER BY issued_at DESC,cutoff DESC",
                 l=leaf,
             )
+            pre_break = remaining = None
+            if damaged:
+                break_at = damaged[0]["observed_at"]
+                pre_break = next(
+                    (
+                        row
+                        for row in history
+                        if row["kind"] == "official"
+                        and row["issued_at"] <= break_at
+                        and row["cutoff"] < break_at
+                        and row["endpoint"] is not None
+                    ),
+                    None,
+                )
+                damage_points = (
+                    self._records(
+                        conn,
+                        owner,
+                        "forecast_points",
+                        "AND forecast_id=:f ORDER BY target,day",
+                        f=pre_break["id"],
+                    )
+                    if pre_break
+                    else []
+                )
+                confirmed = leaf_rows[0]
+                remaining = remaining_forecast(
+                    damaged,
+                    damage_points,
+                    confirmed=confirmed["final"]
+                    if confirmed["stable_at"]
+                    and confirmed["stable_at"] >= damaged[-1]["observed_at"]
+                    and confirmed["status"] in {"length_stable", "hardened"}
+                    else None,
+                )
             revision_ids = [str(row["id"]) for row in actual]
             runs = {
                 row["id"]: row
@@ -925,6 +961,8 @@ class Service:
                 leaf=leaf_record,
                 actual=actual,
                 damaged_measurements=damaged,
+                pre_break=pre_break,
+                remaining_forecast=remaining,
                 history=history,
                 current=current,
                 points=points,

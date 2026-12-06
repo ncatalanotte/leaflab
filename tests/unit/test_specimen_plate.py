@@ -90,3 +90,38 @@ def test_forecast_tail_does_not_shrink_the_measured_blades():
     assert with_forecast == length
     assert with_forecast == 156
     assert int(drawing.attrs["height"]) < 360
+
+
+@pytest.mark.parametrize("include_measured", [True, False])
+def test_unmeasured_cut_off_leaf_reserves_its_place_without_a_blade(include_measured):
+    first = dict(
+        id=1, number=1, status="hardened", final_quality="observed", final=4, width=2
+    )
+    third = dict(first, id=3, number=3, final=8)
+    second = dict(
+        first, id=2, number=2, final=None, width=None, final_quality=None, cut_off=True
+    )
+    leaves = [third, second, first] if include_measured else [second]
+    artwork = plate(leaves, [], "Test plant").children[0].children[0]
+    (placeholder,) = [
+        tag
+        for tag in artwork.children
+        if tag.attrs.get("data-cut-off-placeholder") == "2"
+    ]
+    assert placeholder.attrs["class"] == "plate-cut-off-row"
+    assert "Leaf 2, cut off, no length recorded" in artwork.attrs["aria-label"]
+    blades = [tag for tag in artwork.children if "data-blade-span" in tag.attrs]
+    axes = [tag for tag in artwork.children if "data-leaf-axis" in tag.attrs]
+    if include_measured:
+        assert [float(blade.attrs["data-blade-span"]) for blade in blades] == [78, 156]
+        assert [axis.attrs["data-leaf-axis"] for axis in axes] == ["1", "3"]
+        assert (
+            float(axes[0].attrs["x1"])
+            < float(placeholder.attrs["x"])
+            < float(axes[1].attrs["x1"])
+        )
+    else:
+        assert not blades and not axes
+        assert not any(
+            tag.attrs.get("class") == "plate-ruler" for tag in artwork.children
+        )

@@ -2656,9 +2656,7 @@ def server(input, output, session):
         cut_off = leaf["cut_off"]
         return ui.tags.details(
             ui.tags.summary("Leaf status"),
-            ui.p(
-                "Cut-off leaves with recorded dimensions appear in yellow in Collection."
-            ),
+            ui.p("Cut-off leaves appear in yellow in the Collection illustration."),
             route_button(
                 "Undo cut-off mark" if cut_off else "Mark as cut off",
                 "undo_cut_off" if cut_off else "cut_off",

@@ -1,6 +1,10 @@
 const modelName = "onnx-community/sam2.1-hiera-tiny-ONNX";
 const revision = "b9034919d2d898944252ac8984061e0efa48ed21";
 let loader;
+let variegationColor = "";
+Shiny.addCustomMessageHandler("leaflab.variegationColor", color => {
+  variegationColor = color;
+});
 
 function loadModel() {
   loader ??= import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2")
@@ -32,6 +36,11 @@ function initialize(editor) {
   const reset = editor.querySelector("[data-reset-outline]");
   const brush = editor.querySelector("input[type=range]");
   const shade = document.createElement("canvas");
+  const paintTools = editor.querySelector("[data-variegation-tools]");
+  const paintMode = paintTools.querySelector("select");
+  const edit = editor.querySelector("[data-edit-outline]");
+  const modeLabel = editor.querySelector('label[for="leaf-outline-tool"]');
+  let painted, previousPoint;
   let image, mask, raw, embedding, attachment, tip, prompts, generation = 0, drawing = false, busy = false;
 
   function clearConfirmation() {
@@ -40,12 +49,25 @@ function initialize(editor) {
 
   function render() {
     confirm.disabled = busy || !mask || !attachment || !tip;
+    const painting = painted != null;
+    mode.hidden = modeLabel.hidden = painting;
+    paintTools.hidden = edit.hidden = !painting;
+    confirm.textContent = painting ? "Confirm variegation" : "Confirm outline";
     if (!image) return;
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     if (mask) {
       const overlay = new ImageData(canvas.width, canvas.height);
+      const color = variegationColor.match(/[a-f0-9]{2}/gi)?.map(hex => parseInt(hex, 16)) ?? [244, 239, 215];
+      const paintColor = [...color, 235];
       mask.forEach((value, i) => {
-        if (value) overlay.data.set([54, 218, 159, 100], i * 4);
+        if (!value) return;
+        const x = i % canvas.width, y = Math.floor(i / canvas.width);
+        const fleck = (x + 3 * Math.floor(y / 7)) % 9 < 3 && y % 7 < 3;
+        if (painted?.[i] === 1 || (painted?.[i] === 2 && fleck)) {
+          overlay.data.set(paintColor, i * 4);
+        } else {
+          overlay.data.set([54, 218, 159, painting ? 55 : 100], i * 4);
+        }
       });
       shade.getContext("2d").putImageData(overlay, 0, 0);
       context.drawImage(shade, 0, 0);
@@ -58,6 +80,7 @@ function initialize(editor) {
       context.strokeStyle = "#183e33";
       context.stroke();
     };
+    if (painting) return;
     for (const [x, y, label] of prompts) mark([x, y], label ? "#a7f0cf" : "#ff956d");
     if (attachment) mark(attachment, "#ffe6a8");
     if (tip) mark(tip, "#a6dcff");
@@ -66,6 +89,8 @@ function initialize(editor) {
   function clear() {
     generation++;
     image = mask = raw = embedding = attachment = tip = null;
+    painted = previousPoint = null;
+    paintMode.value = "solid";
     prompts = [];
     busy = drawing = false;
     canvas.hidden = true;
@@ -155,19 +180,34 @@ function initialize(editor) {
   function paint([x, y]) {
     mask ??= new Uint8Array(canvas.width * canvas.height);
     const radius = Number(brush.value);
-    for (let j = Math.max(0, y - radius); j <= Math.min(canvas.height - 1, y + radius); j++) {
-      for (let i = Math.max(0, x - radius); i <= Math.min(canvas.width - 1, x + radius); i++) {
-        if ((i - x) ** 2 + (j - y) ** 2 <= radius ** 2) mask[j * canvas.width + i] = Number(mode.value === "paint");
+    const start = previousPoint ?? [x, y];
+    const distance = Math.hypot(x - start[0], y - start[1]);
+    const steps = Math.max(1, Math.ceil(distance / Math.max(1, radius / 2)));
+    const layer = painted ?? mask;
+    const value = painted
+      ? {solid: 1, speckled: 2, erase: 0}[paintMode.value]
+      : Number(mode.value === "paint");
+    for (let step = 1; step <= steps; step++) {
+      const cx = Math.round(start[0] + (x - start[0]) * step / steps);
+      const cy = Math.round(start[1] + (y - start[1]) * step / steps);
+      for (let j = Math.max(0, cy - radius); j <= Math.min(canvas.height - 1, cy + radius); j++) {
+        for (let i = Math.max(0, cx - radius); i <= Math.min(canvas.width - 1, cx + radius); i++) {
+          const index = j * canvas.width + i;
+          if ((!painted || mask[index]) && (i - cx) ** 2 + (j - cy) ** 2 <= radius ** 2) {
+            layer[index] = value;
+          }
+        }
       }
     }
+    previousPoint = [x, y];
     render();
   }
 
   canvas.addEventListener("pointerdown", event => {
-    if (!image || busy) return;
+    if (!image || busy || drawing) return;
     clearConfirmation();
     const point = position(event);
-    if (mode.value === "paint" || mode.value === "erase") {
+    if (painted || mode.value === "paint" || mode.value === "erase") {
       drawing = true;
       canvas.setPointerCapture(event.pointerId);
       paint(point);
@@ -180,29 +220,51 @@ function initialize(editor) {
       void segment();
     }
   });
-  canvas.addEventListener("pointermove", event => { if (drawing) paint(position(event)); });
-  canvas.addEventListener("lostpointercapture", () => { drawing = false; });
+  canvas.addEventListener("pointermove", event => {
+    if (drawing && canvas.hasPointerCapture(event.pointerId)) paint(position(event));
+  });
+  canvas.addEventListener("lostpointercapture", () => {
+    drawing = false;
+    previousPoint = null;
+  });
+  edit.addEventListener("click", () => {
+    painted = null;
+    clearConfirmation();
+    status.textContent = "Review the outline and confirm it again to repaint variegation.";
+    render();
+  });
   reset.addEventListener("click", clear);
   confirm.addEventListener("click", () => {
     if (!mask || !attachment || !tip || busy) return;
+    if (variegationColor && !painted) {
+      painted = new Uint8Array(mask.length);
+      status.textContent = "Paint the variegated areas with Solid or Speckled. Confirm with no paint if this leaf is all green.";
+      render();
+      return;
+    }
     const ratio = Math.min(1, 256 / Math.max(canvas.width, canvas.height));
     const width = Math.max(1, Math.round(canvas.width * ratio));
     const height = Math.max(1, Math.round(canvas.height * ratio));
     const sampled = new Uint8Array(width * height);
+    const sampledPaint = painted ? new Uint8Array(width * height) : null;
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        sampled[y * width + x] = mask[
+        const source =
           Math.floor((y + .5) * canvas.height / height) * canvas.width +
-          Math.floor((x + .5) * canvas.width / width)
-        ];
+          Math.floor((x + .5) * canvas.width / width);
+        sampled[y * width + x] = mask[source];
+        if (sampledPaint) sampledPaint[y * width + x] = painted[source];
       }
     }
     const scale = ([x, y]) => [x * width / canvas.width, y * height / canvas.height];
     Shiny.setInputValue("confirmed_leaf_trace", {
       width, height, mask: btoa(String.fromCharCode(...sampled)),
       attachment: scale(attachment), tip: scale(tip),
+      ...(sampledPaint && {variegation: btoa(String.fromCharCode(...sampledPaint))}),
     }, {priority: "event"});
-    status.textContent = "Outline confirmed. Save the new leaf to keep it.";
+    status.textContent = painted
+      ? "Variegation confirmed. Save the new leaf to keep it."
+      : "Outline confirmed. Save the new leaf to keep it.";
   });
   clear();
   editor.addEventListener("leaflab-reset-outline", clear);

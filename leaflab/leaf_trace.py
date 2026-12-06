@@ -38,19 +38,26 @@ def _boundary_paths(mask):
                 break
 
 
-def reviewed_trace(payload):
+def _decode_layer(encoded, width, height, max_value):
+    if not isinstance(encoded, str) or len(encoded) > 4 * ((width * height + 2) // 3):
+        raise ValueError
+    pixels = np.frombuffer(base64.b64decode(encoded, validate=True), dtype=np.uint8)
+    if pixels.size != width * height or np.any(pixels > max_value):
+        raise ValueError
+    return pixels.reshape(height, width)
+
+
+def reviewed_trace(payload, *, variegation_color=None):
     try:
         width, height = payload["width"], payload["height"]
         if any(type(n) is not int or not 1 <= n <= MASK_LIMIT for n in (width, height)):
             raise ValueError
-        encoded = payload["mask"]
-        if not isinstance(encoded, str) or len(encoded) > 4 * (
-            (width * height + 2) // 3
-        ):
-            raise ValueError
-        pixels = np.frombuffer(base64.b64decode(encoded, validate=True), dtype=np.uint8)
-        if pixels.size != width * height or np.any(pixels > 1):
-            raise ValueError
+        mask = _decode_layer(payload["mask"], width, height, 1).astype(bool)
+        painted = (
+            _decode_layer(payload["variegation"], width, height, 2)
+            if variegation_color and "variegation" in payload
+            else None
+        )
         anchors = np.asarray([payload["attachment"], payload["tip"]], dtype=float)
         if anchors.shape != (2, 2) or not np.isfinite(anchors).all():
             raise ValueError
@@ -63,7 +70,6 @@ def reviewed_trace(payload):
     length = hypot(*direction)
     if length < max(width, height) * 0.12:
         raise DomainError(INVALID)
-    mask = pixels.reshape(height, width).astype(bool)
     components, count = ndimage.label(mask)
     sizes = np.bincount(components.ravel(), minlength=count + 1)
     sizes[0] = 0
@@ -109,16 +115,34 @@ def reviewed_trace(payload):
     breadth = right - left
     if breadth < 4 or top < -0.75 or bottom > 1.25:
         raise DomainError(INVALID)
-    return {
-        "path": " ".join(
+
+    def svg_path(outlines):
+        return " ".join(
             "M "
             + " L ".join(f"{(x - left) / breadth:.4f} {y:.4f}" for x, y in loop)
             + " Z"
-            for loop in loops
-        ),
+            for loop in outlines
+        )
+
+    result = {
+        "path": svg_path(loops),
         "width_ratio": float(breadth / length),
         "attachment_x": float(-left / breadth),
         "tip_x": float(-left / breadth),
         "lobe_height": float(max(0, -top)),
         "tip_overhang": float(max(0, bottom - 1)),
     }
+    if painted is not None:
+        layers = {}
+        for value, style in ((1, "solid"), (2, "speckled")):
+            paths = []
+            for points in _boundary_paths(blade & (painted == value)):
+                rel = points - origin
+                paths.append(np.column_stack((rel @ across, (rel @ along) / length)))
+            if sum(map(len, paths)) > 15000:
+                raise DomainError("Simplify the variegation painting before saving.")
+            if paths:
+                layers[style] = svg_path(paths)
+        if layers:
+            result["variegation"] = {"color": variegation_color, **layers}
+    return result

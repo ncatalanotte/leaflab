@@ -70,3 +70,39 @@ def test_photo_outline_is_visible_before_the_first_measurement():
     assert "data-blade-span" not in result
     assert "plate-ruler" not in result
     assert "illustrated_leaf" in result
+
+
+def test_variegation_layers_are_clipped_and_scale_with_the_traced_blade():
+    mask = np.zeros((80, 60), dtype=np.uint8)
+    mask[8:72, 10:50] = 1
+    mask[28:44, 22:38] = 0
+    paint = np.ones_like(mask)
+    paint[:, 30:] = 2
+    payload = dict(
+        width=60,
+        height=80,
+        mask=base64.b64encode(mask.tobytes()).decode(),
+        variegation=base64.b64encode(paint.tobytes()).decode(),
+        attachment=[30, 8],
+        tip=[30, 72],
+    )
+    assert "variegation" not in reviewed_trace(payload)
+    trace = reviewed_trace(payload, variegation_color="#f4efd7")
+    assert trace["variegation"]["solid"].startswith("M 0.0000 0.0000")
+    leaf = dict(
+        id=1,
+        number=1,
+        status="hardened",
+        final=8,
+        width=3,
+        final_quality="observed",
+        blade_shape="photo",
+        blade_trace=trace,
+    )
+    result = str(plate([leaf], [], "Demo"))
+    assert 'data-variegation="solid"' in result
+    assert 'data-variegation="speckled"' in result
+    assert "<clipPath" in result
+    assert result.count("scale(58.5 156.0)") == 2
+    with pytest.raises(DomainError):
+        reviewed_trace(dict(payload, variegation="oops"), variegation_color="#f4efd7")

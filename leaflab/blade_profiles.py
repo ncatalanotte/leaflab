@@ -15,6 +15,7 @@ class BladeProfile:
     tip_x: float
     lobe_height: float
     tip_overhang: float = 0.0
+    variegation: dict | None = None
 
 
 BLADE_PROFILES = {

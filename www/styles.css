@@ -733,7 +733,7 @@ details[open] > summary { margin-bottom: 0.75rem; }
 
 .leaf-outline-editor { max-width: 36rem; margin-block: .75rem; }
 .leaf-outline-editor canvas { display: block; max-width: 100%; height: auto; touch-action: none; cursor: crosshair; margin-block: .5rem; }
-.leaf-outline-editor canvas[hidden] { display: none; }
+.leaf-outline-editor [hidden] { display: none; }
 .leaf-outline-editor input[type=range] { display: block; }
 
 @media (prefers-color-scheme: dark) {

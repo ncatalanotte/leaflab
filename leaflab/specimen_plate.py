@@ -1,9 +1,73 @@
 """A measured-scale comparison of blades with a shared base-to-tip axis."""
 
+from uuid import uuid4
+
 from shiny import ui
 
 from .blade_profiles import BLADE_PROFILES, BladeProfile
 from .forecast_bands import MASS
+
+
+def _painted_variegation(profile, transform, number):
+    layer = profile.variegation
+    if not layer:
+        return None
+    key = f"variegation-{uuid4().hex}"
+    color = layer["color"]
+    return ui.Tag(
+        "g",
+        {"transform": transform, "pointer-events": "none", "aria-hidden": "true"},
+        ui.Tag(
+            "defs",
+            {},
+            ui.Tag(
+                "clipPath",
+                {"id": f"{key}-blade"},
+                ui.Tag("path", {"d": profile.path, "clip-rule": "evenodd"}),
+            ),
+            ui.Tag(
+                "pattern",
+                {
+                    "id": key,
+                    "patternUnits": "userSpaceOnUse",
+                    "width": 0.13,
+                    "height": 0.09,
+                },
+                *(
+                    ui.Tag(
+                        "ellipse", {"cx": x, "cy": y, "rx": rx, "ry": ry, "fill": color}
+                    )
+                    for x, y, rx, ry in (
+                        (0.022, 0.020, 0.012, 0.007),
+                        (0.091, 0.021, 0.021, 0.006),
+                        (0.060, 0.050, 0.012, 0.008),
+                        (0.112, 0.073, 0.014, 0.008),
+                        (0.023, 0.075, 0.019, 0.006),
+                    )
+                ),
+            )
+            if "speckled" in layer
+            else None,
+        ),
+        ui.Tag(
+            "g",
+            {"clip-path": f"url(#{key}-blade)"},
+            *(
+                ui.Tag(
+                    "path",
+                    {
+                        "d": layer[style],
+                        "fill": fill,
+                        "fill-rule": "evenodd",
+                        "data-variegation": style,
+                        "data-leaf-number": number,
+                    },
+                )
+                for style, fill in (("solid", color), ("speckled", f"url(#{key})"))
+                if style in layer
+            ),
+        ),
+    )
 
 
 def blade_rows(leaves, active):
@@ -237,6 +301,9 @@ def plate(
                         "transform": transform,
                         "vector-effect": "non-scaling-stroke" if profile else None,
                         "data-blade-shape": shapes[number],
+                        "style": "fill: #427254"
+                        if profile and profile.variegation
+                        else None,
                         "fill-rule": "evenodd",
                         "class": "plate-latest"
                         if expanding or status.startswith("Last measured")
@@ -248,6 +315,7 @@ def plate(
                         "data-blade-span": span if length is not None else None,
                     },
                 ),
+                _painted_variegation(profile, transform, number) if profile else None,
                 ui.Tag(
                     "line",
                     {

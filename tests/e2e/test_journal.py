@@ -510,3 +510,60 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
         .get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True)
         .first
     ).to_be_visible()
+
+
+def test_paint_variegated_monstera_trace(page):
+    url = os.environ.get("LEAFLAB_TEST_APP_URL")
+    if not url:
+        pytest.skip("Set LEAFLAB_TEST_APP_URL to the isolated loopback app")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(url)
+    page.get_by_label("Email").fill("213be940-e02a-4cad-89ab-8e34a25321b4")
+    page.get_by_label("Password").fill("leaflab-test")
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Plant", exact=True).click()
+    page.get_by_label("Scientific name").fill("Monstera deliciosa")
+    nickname = f"Paint test {uuid4().hex[:8]}"
+    page.get_by_label("Nickname").fill(nickname)
+    page.locator("#plant_variegation").select_option("White variegation")
+    page.get_by_role("button", name="Add plant").click()
+    expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="New leaf", exact=True).click()
+    page.locator("#new_leaf_outline").select_option("photo")
+    # Use a local PNG and the manual mask tools so the test runs without a model download.
+    with page.expect_file_chooser() as picker:
+        page.get_by_role("button", name="Choose leaf photo").click()
+    image = page.evaluate("""() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 120;
+        return Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
+    }""")
+    picker.value.set_files(
+        {"name": "leaf.png", "mimeType": "image/png", "buffer": bytes(image)}
+    )
+    canvas = page.locator("[data-leaf-outline] canvas")
+    expect(canvas).to_be_visible()
+    mode = page.get_by_label("Trace tool")
+    for tool, y in (("paint", 50), ("paint", 67), ("attachment", 45), ("tip", 72)):
+        mode.select_option(tool)
+        canvas.click(position={"x": 60, "y": y})
+    page.get_by_role("button", name="Confirm outline").click()
+    brushes = page.get_by_label("Variegation brush")
+    expect(brushes).to_be_visible()
+    canvas.click(position={"x": 60, "y": 47})
+    brushes.select_option("speckled")
+    canvas.click(position={"x": 60, "y": 69})
+    brushes.select_option("erase")
+    canvas.click(position={"x": 30, "y": 69})
+    page.get_by_role("button", name="Confirm variegation").click()
+    page.get_by_role("button", name="Start leaf", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text("Leaf started")
+    page.get_by_role("button", name="All plants", exact=True).click()
+    page.locator("summary[data-species-key='monstera deliciosa']").click()
+    card = page.locator(".specimen-card").filter(
+        has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
+    )
+    expect(card.locator('path[data-variegation="solid"]')).to_be_visible()
+    expect(card.locator('path[data-variegation="speckled"]')).to_be_visible()

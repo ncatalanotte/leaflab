@@ -201,6 +201,18 @@ def new_leaf_outline_picker():
                     id="leaf-outline-tool",
                     class_="form-select",
                 ),
+                ui.tags.div(
+                    ui.tags.label("Variegation brush", for_="leaf-variegation-tool"),
+                    ui.tags.select(
+                        ui.tags.option("Solid", value="solid"),
+                        ui.tags.option("Speckled", value="speckled"),
+                        ui.tags.option("Erase", value="erase"),
+                        id="leaf-variegation-tool",
+                        class_="form-select",
+                    ),
+                    hidden=True,
+                    data_variegation_tools="",
+                ),
                 ui.tags.label("Brush size", for_="leaf-outline-brush"),
                 ui.tags.input(
                     id="leaf-outline-brush", type="range", min=2, max=42, value=10
@@ -216,6 +228,13 @@ def new_leaf_outline_picker():
                 ),
                 ui.tags.button(
                     "Reset trace", type="button", class_="btn", data_reset_outline=""
+                ),
+                ui.tags.button(
+                    "Edit outline",
+                    type="button",
+                    class_="btn",
+                    data_edit_outline="",
+                    hidden=True,
                 ),
                 data_leaf_outline="",
                 class_="leaf-outline-editor",
@@ -331,6 +350,30 @@ def server(input, output, session):
         options = plants()
         selected = plant_choice.get()
         return selected if any(str(row["id"]) == selected for row in options) else ""
+
+    @reactive.calc
+    def variegation_color():
+        plant = (
+            next((row for row in plants() if str(row["id"]) == selected_plant()), None)
+            if signed_in()
+            else None
+        )
+        if not plant or not plant["species"].strip().casefold().startswith(
+            ("monstera ", "m. ", "m.deliciosa")
+        ):
+            return None
+        return {
+            "White variegation": "#f4efd7",
+            "Yellow variegation": "#f4d77f",
+            "Mint variegation": "#bde5b5",
+            "Other variegation": "#f4efd7",
+        }.get(plant["variegation"])
+
+    @reactive.effect
+    async def update_variegation_brush():
+        await session.send_custom_message(
+            "leaflab.variegationColor", variegation_color() or ""
+        )
 
     @reactive.calc
     def leaves():
@@ -2268,7 +2311,8 @@ def server(input, output, session):
                 reviewed_trace(
                     input.confirmed_leaf_trace()
                     if "confirmed_leaf_trace" in input
-                    else None
+                    else None,
+                    variegation_color=variegation_color(),
                 )
                 if outline == "photo"
                 else None

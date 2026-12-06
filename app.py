@@ -342,6 +342,16 @@ def server(input, output, session):
             plant_choice.set(value)
             pot_choice.set("")
             leaf_choice.set("")
+        elif destination == "illustrated_leaf":
+            leaf = record_for(owned_leaves(), value)
+            if not leaf:
+                return
+            species_choice.set(species_name(leaf["species"]).casefold())
+            plant_choice.set(str(leaf["plant_id"]))
+            pot_choice.set("")
+            leaf_choice.set(value)
+            ui.update_navset("navigation", selected="Dashboard")
+            return
         elif destination in {"leaf", "log_leaf"}:
             if not any(str(row["id"]) == value for row in leaves()):
                 return
@@ -2042,6 +2052,7 @@ def server(input, output, session):
                                         for number, data in active_dashboards.items()
                                     },
                                     blade_shape=item["blade_shape"],
+                                    interactive=True,
                                 ),
                                 class_="specimen-visuals" if key in covers else "",
                             ),

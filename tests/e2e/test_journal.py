@@ -210,6 +210,12 @@ def test_mobile_journal(page):
         return Math.abs(box.width * transform.a - Number(blade.dataset.widthIn) * scale) < 0.06
             && Math.abs((box.y + box.height) * transform.d - span) < 0.06;
     }""")
+    specimen.get_by_role("button", name="Open Leaf 3, cut off", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Leaf 3 · Cut off", exact=True)
+    ).to_be_visible()
+    page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+    expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="Measurement", exact=True).click()
     expect(

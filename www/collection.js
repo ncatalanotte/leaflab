@@ -8,6 +8,8 @@ function downloadPlate(button) {
     const style = getComputedStyle(originals[index]);
     propertyNames.forEach(property => element.style.setProperty(property, style.getPropertyValue(property)));
   });
+  copy.querySelectorAll(".plate-leaf-target").forEach(target => target.remove());
+  copy.setAttribute("role", "img");
   const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
   title.textContent = original.getAttribute("aria-label");
   copy.prepend(title);
@@ -27,6 +29,11 @@ function downloadPlate(button) {
 }
 
 document.addEventListener("keydown", (event) => {
+  if (event.target.matches(".plate-leaf-target") && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    if (!event.repeat) event.target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    return;
+  }
   const menu = event.target.closest(".header-menu[open]");
   if (event.key === "Escape" && menu) {
     menu.open = false;
@@ -49,7 +56,7 @@ document.addEventListener("click", (event) => {
 
   const route = event.target.closest("[data-journal-route]");
   if (route) {
-    if (["collection", "species", "pots", "pot", "plant", "leaf", "log_leaf", "propagation", "tool", "quick_measurement"].includes(route.dataset.journalRoute)) {
+    if (["collection", "species", "pots", "pot", "plant", "leaf", "illustrated_leaf", "log_leaf", "propagation", "tool", "quick_measurement"].includes(route.dataset.journalRoute)) {
       showCollectionForm(null);
     }
     Shiny.setInputValue("journal_route", {

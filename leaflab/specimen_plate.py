@@ -75,6 +75,7 @@ def plate(
     width_forecasts=None,
     *,
     blade_shape="standard",
+    interactive=False,
 ):
     rows = blade_rows(leaves, active)
     if not rows:
@@ -82,6 +83,7 @@ def plate(
 
     forecasts = forecasts or {}
     cut_off_leaves = {leaf["number"] for leaf in leaves if leaf.get("cut_off")}
+    leaf_ids = {leaf["number"]: leaf["id"] for leaf in leaves} if interactive else {}
     longest = max(
         (length for _, length, _, _ in rows if length is not None), default=None
     )
@@ -93,6 +95,7 @@ def plate(
     x = 27
     graphic = []
     legends = []
+    targets = []
     for number, length, width, status in rows:
         span = length * scale if length is not None else None
         breadth = (
@@ -152,6 +155,25 @@ def plate(
                 ),
             ]
         )
+        if interactive:
+            targets.append(
+                ui.Tag(
+                    "rect",
+                    {
+                        "x": x + 2,
+                        "y": 4,
+                        "width": lane - 4,
+                        "height": tip + 7,
+                        "rx": 5,
+                        "class": "plate-leaf-target",
+                        "role": "button",
+                        "tabindex": 0,
+                        "aria-label": f"Open Leaf {number}, {status.lower()}",
+                        "data-journal-route": "illustrated_leaf",
+                        "data-journal-value": str(leaf_ids[number]),
+                    },
+                )
+            )
         x += lane
         if span is None:
             continue
@@ -309,13 +331,14 @@ def plate(
             "viewBox": f"0 0 {width} {height}",
             "width": width,
             "height": height,
-            "role": "img",
+            "role": "group" if interactive else "img",
             "aria-label": f"{name}, measured blade lengths. {summary}. "
             + ". ".join(band_summaries)
             if band_summaries
             else f"{name}, measured blade lengths. {summary}",
         },
         *graphic,
+        *targets,
     )
     return ui.tags.figure(
         ui.div(

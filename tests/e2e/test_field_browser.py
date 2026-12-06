@@ -36,7 +36,7 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     page.locator("summary[data-species-key='anthurium synthetic']").click()
     expect(
         page.get_by_role(
-            "img", name=f"{name}, measured blade lengths. Leaf 1, 8.00 inches, final"
+            "group", name=f"{name}, measured blade lengths. Leaf 1, 8.00 inches, final"
         )
     ).to_be_visible()
     specimen = page.locator(".specimen-card").filter(
@@ -44,9 +44,13 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     )
     with page.expect_download() as artwork:
         specimen.get_by_role("button", name="Download illustration").click()
-    assert "8.00 in" in artwork.value.path().read_text()
-    page.get_by_role("button", name=f"Open {name}", exact=True).click()
-    page.get_by_role("button", name="Open Leaf 1", exact=True).click()
+    source = artwork.value.path().read_text()
+    assert "8.00 in" in source
+    assert "illustrated_leaf" not in source
+    specimen.get_by_role("button", name="Open Leaf 1, final", exact=True).press("Enter")
+    expect(
+        page.get_by_role("heading", name="Growth dashboard", exact=True)
+    ).to_be_visible()
     page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Field Lab", exact=True).click()
     for tool, label in FEATURES.items():

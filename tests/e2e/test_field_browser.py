@@ -47,7 +47,8 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     assert "8.00 in" in artwork.value.path().read_text()
     page.get_by_role("button", name=f"Open {name}", exact=True).click()
     page.get_by_role("button", name="Open Leaf 1", exact=True).click()
-    page.get_by_role("tab", name="Field Lab").click()
+    page.locator("#header_tools summary").click()
+    page.get_by_role("button", name="Field Lab", exact=True).click()
     for tool, label in FEATURES.items():
         page.get_by_label("Tool", exact=True).select_option(tool)
         expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()

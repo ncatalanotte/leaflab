@@ -35,12 +35,25 @@ def test_mobile_journal(page):
     page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
     page.goto(url)
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
-    expect(page.get_by_role("tab", name="Collection")).to_have_count(0)
+    expect(page.locator("#header_tools summary")).to_have_count(0)
     page.get_by_label("Email").fill("213be940-e02a-4cad-89ab-8e34a25321b4")
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
     expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
     expect(page.locator("#plant_select, #leaf_select")).to_have_count(0)
+    expect(page.get_by_role("tab")).to_have_count(0)
+    expect(page.locator("#journal_context")).to_be_hidden()
+    assert page.locator(".collection-heading").evaluate("""heading =>
+        heading.getBoundingClientRect().top -
+        document.querySelector('.masthead').getBoundingClientRect().bottom < 40
+    """)
+    tools = page.locator("#header_tools summary")
+    tools.focus()
+    tools.press("Enter")
+    expect(page.get_by_role("button", name="Sign out")).to_be_visible()
+    page.get_by_role("button", name="Sign out").press("Escape")
+    expect(tools).to_be_focused()
+    expect(page.get_by_role("button", name="Sign out")).to_have_count(0)
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="Plant", exact=True).click()
     nickname = f"Browser {uuid4().hex[:8]}"
@@ -103,8 +116,10 @@ def test_mobile_journal(page):
     ).to_be_visible()
     expect(page.locator(".historical-leaf-dashboard")).to_contain_text("12.00 in")
     expect(page.locator(".historical-leaf-dashboard")).to_contain_text("6.00 in")
+    page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
+    expect(page.locator("#header_tools summary")).to_have_count(0)
     assert not errors
 
 
@@ -134,8 +149,9 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.locator("summary[data-species-key]").first.click()
     page.get_by_role("button", name="Open North window", exact=True).click()
     page.get_by_role("button", name="Open Leaf 3", exact=True).click()
+    expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
     open_details(page, "Retry or choose a future target")
-    page.get_by_role("button", name="Calculate forecast").click()
+    page.locator("#retry.shiny-bound-input").click()
     expect(page.locator("#notice")).to_have_text("Forecast calculation finished")
     open_details(page, "Model diagnostics")
     expect(page.get_by_text("Fitted expansion duration", exact=True)).to_be_visible()
@@ -188,7 +204,13 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     ).to_be_visible()
     expect(headline).to_have_text(expected)
     assert before == journal.export_owner_data(owner)
-    page.get_by_role("tab", name="Compare", exact=True).click()
+    page.get_by_role("button", name="Leaf history", exact=True).click()
+    expect(page.get_by_role("heading", name="History", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Back to leaf dashboard", exact=True).click()
+    expect(page.get_by_role("heading", name="Growth dashboard")).to_be_visible()
+    page.locator("#header_tools summary").click()
+    page.get_by_role("button", name="Compare", exact=True).click()
+    expect(page.locator("#header_tools details")).not_to_have_attribute("open", "")
     page.locator("#compare_a").select_option(label="North window · Leaf 3")
     page.locator("#compare_b").select_option(label="North window · Leaf 1")
     expect(page.locator("#compare_length")).to_contain_text("North window · Leaf 3")
@@ -197,21 +219,20 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_role("button", name="All plants", exact=True).click()
     expect(page.get_by_role("heading", name="Active leaf checklist")).to_be_visible()
     page.get_by_role("button", name="Open log", exact=True).click()
-    expect(page.get_by_role("tab", name="Log")).to_have_attribute(
-        "aria-selected", "true"
-    )
+    expect(page.get_by_role("heading", name="Log a measurement")).to_be_visible()
     open_details(page, "Log growing conditions")
     page.get_by_label("Growing medium (optional)").fill("Test bark blend")
     page.get_by_label("Relative humidity in % (optional)").fill("65")
     page.get_by_role("button", name="Save conditions", exact=True).click()
     expect(page.locator("#notice")).to_have_text("Growing conditions saved")
-    page.get_by_role("tab", name="Dashboard").click()
+    page.get_by_role("button", name="Back to leaf dashboard", exact=True).click()
     open_details(page, "Growing conditions timeline")
     expect(
         page.get_by_role("cell", name="Test bark blend · 65.0% RH", exact=True).first
     ).to_be_visible()
 
-    page.get_by_role("tab", name="Settings").click()
+    page.locator("#header_tools summary").click()
+    page.get_by_role("button", name="Settings", exact=True).click()
     link = page.get_by_role("link", name="Export full JSON")
     expect(link).to_be_enabled()
     export_url = urljoin(page.url, link.get_attribute("href"))
@@ -223,6 +244,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     assert exported["schema_version"] == 1
     assert {row["owner_id"] for row in exported["plants"]} == {str(owner.id)}
     assert len(exported["measurements"]) == 16
+    page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("button", name="Sign in")).to_be_visible()
     expect(page.get_by_role("link", name="Export full JSON")).to_have_count(0)
@@ -271,7 +293,8 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     page.get_by_role("button", name="Open label", exact=True).click()
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
     expect(page.locator(".label-code")).to_have_text(code)
-    page.get_by_role("tab", name="Propagation", exact=True).click()
+    page.locator("#header_tools summary").click()
+    page.get_by_role("button", name="Propagation", exact=True).click()
     page.get_by_text("Start propagation", exact=True).click()
     page.get_by_label("Propagation label", exact=True).fill("Synthetic corm batch")
     page.get_by_label("Quantity", exact=True).fill("2")
@@ -285,7 +308,11 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
         page.get_by_role("heading", name="Synthetic corm batch 1", exact=True)
     ).to_be_visible()
     expect(page.locator("#propagation_view .label-code")).to_contain_text("PRO-")
-    page.get_by_role("tab", name="Collection", exact=True).click()
+    page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+    expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
+    open_details(page, "Scan label")
+    page.get_by_label("Printed label ID").fill(code)
+    page.get_by_role("button", name="Open label", exact=True).click()
     page.get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True).click()
     page.get_by_role("button", name="Add plant to this pot", exact=True).click()
     expect(

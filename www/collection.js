@@ -26,7 +26,21 @@ function downloadPlate(button) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+document.addEventListener("keydown", (event) => {
+  const menu = event.target.closest(".header-menu[open]");
+  if (event.key === "Escape" && menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
+});
+
 document.addEventListener("click", (event) => {
+  const headerMenu = document.querySelector(".header-menu[open]");
+  if (headerMenu && !event.target.closest(".header-menu > summary")) {
+    headerMenu.open = false;
+    if (headerMenu.contains(event.target)) headerMenu.querySelector("summary").focus();
+  }
+
   const plate = event.target.closest("[data-download-plate]");
   if (plate) {
     downloadPlate(plate);
@@ -35,7 +49,7 @@ document.addEventListener("click", (event) => {
 
   const route = event.target.closest("[data-journal-route]");
   if (route) {
-    if (["collection", "species", "pot", "plant", "leaf", "log_leaf", "propagation"].includes(route.dataset.journalRoute)) {
+    if (["collection", "species", "pot", "plant", "leaf", "log_leaf", "propagation", "tool"].includes(route.dataset.journalRoute)) {
       for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_hardened, #collection_photo")) {
         form.hidden = true;
         form.open = false;

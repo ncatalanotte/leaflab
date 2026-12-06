@@ -97,12 +97,20 @@ app_ui = ui.page_fluid(
     else None,
     ui.tags.meta(name="viewport", content="width=device-width, initial-scale=1"),
     ui.tags.header(
-        ui.div(
+        ui.tags.button(
             ui.span(class_="brand-icon", aria_hidden="true"),
             ui.span("LeafLab"),
+            type="button",
             class_="brand",
+            aria_label="LeafLab Collection",
+            data_journal_route="collection",
+            data_journal_value="",
         ),
-        ui.span("Aroid growth journal", class_="tagline"),
+        ui.div(
+            ui.span("Aroid growth journal", class_="tagline"),
+            ui.output_ui("header_tools"),
+            class_="masthead-actions",
+        ),
         class_="masthead",
     ),
     ui.tags.main(
@@ -266,12 +274,36 @@ def server(input, output, session):
                 selected="Log" if destination == "log_leaf" else "Dashboard",
             )
             return
+        elif destination == "tool" and value in ("Compare", "Field Lab", "Settings"):
+            ui.update_navset("navigation", selected=value)
+            return
+        elif destination == "history" and selected_leaf():
+            ui.update_navset("navigation", selected="History")
+            return
         elif destination == "measurement" and selected_leaf():
             ui.update_navset("navigation", selected="Log")
             return
         else:
             return
         ui.update_navset("navigation", selected="Collection")
+
+    @render.ui
+    def header_tools():
+        if not signed_in():
+            return None
+        return ui.tags.details(
+            ui.tags.summary("Tools"),
+            ui.tags.nav(
+                route_button("Compare", "tool", value="Compare", class_="btn"),
+                route_button("Field Lab", "tool", value="Field Lab", class_="btn"),
+                route_button("Propagation", "propagation", class_="btn"),
+                route_button("Settings", "tool", value="Settings", class_="btn"),
+                ui.input_action_button("logout", "Sign out"),
+                aria_label="LeafLab tools",
+                class_="header-menu-items",
+            ),
+            class_="header-menu",
+        )
 
     @render.ui
     def journal_context():
@@ -556,12 +588,8 @@ def server(input, output, session):
                 class_="login-layout",
             )
         return ui.TagList(
-            ui.div(
-                ui.output_ui("journal_context"),
-                ui.input_action_button("logout", "Sign out"),
-                class_="journal-bar",
-            ),
-            ui.navset_tab(
+            ui.output_ui("journal_context"),
+            ui.navset_hidden(
                 ui.nav_panel(
                     "Collection",
                     ui.div(
@@ -2538,7 +2566,11 @@ def server(input, output, session):
             and not data["current"]
         ):
             return ui.div(
-                ui.h1(f"Leaf {leaf['number']} · Hardened"),
+                ui.div(
+                    ui.h1(f"Leaf {leaf['number']} · Hardened"),
+                    route_button("Leaf history", "history"),
+                    class_="page-heading",
+                ),
                 ui.div(
                     ui.tags.article(
                         ui.h2("Recorded final blade length"),
@@ -2702,6 +2734,7 @@ def server(input, output, session):
                     route_button(
                         "Add measurement", "measurement", class_="btn primary"
                     ),
+                    route_button("Leaf history", "history"),
                     class_="leaf-dashboard-actions",
                 ),
                 class_="page-heading",
@@ -3491,7 +3524,11 @@ def server(input, output, session):
             )
         ]
         return ui.TagList(
-            ui.h1("History"),
+            ui.div(
+                ui.h1("History"),
+                route_button("Back to leaf dashboard", "leaf", value=selected_leaf()),
+                class_="page-heading",
+            ),
             ui.h2("Forecast performance"),
             ui.p(
                 f"{summary['count']} matched target(s) · MAE {summary['mae']:.3f} in · "

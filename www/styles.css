@@ -66,6 +66,9 @@ body {
   color: #fcfcef;
   font: 2.35rem/1 var(--serif);
   letter-spacing: 0.01em;
+  background: none;
+  border: 0;
+  padding: 0;
 }
 
 .brand-icon {
@@ -97,6 +100,45 @@ body {
 }
 
 .tagline { color: #c8d6c6; }
+.masthead-actions { display: flex; align-items: center; }
+.header-menu { position: relative; margin: 0 0 0 1rem; padding: 0; border: 0; background: none; }
+.header-menu > summary {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 2.75rem;
+  padding: 0 .85rem;
+  border: 1px solid #819a87;
+  border-radius: .5rem;
+  color: #fcfcef;
+}
+.header-menu > summary::-webkit-details-marker { display: none; }
+.header-menu > summary::after {
+  content: "";
+  width: .42rem;
+  height: .42rem;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-.12rem) rotate(45deg);
+}
+.header-menu > summary:hover, .header-menu[open] > summary { background: var(--forest); }
+.header-menu[open] > summary { margin: 0; }
+.masthead :is(button.brand, summary):focus-visible { outline-color: #c2d7af; }
+.header-menu-items {
+  display: grid;
+  position: absolute;
+  z-index: 20;
+  inset-inline-end: 0;
+  top: calc(100% + .45rem);
+  width: 11rem;
+  padding: .35rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  box-shadow: 0 .4rem 1.4rem #132f2340;
+}
+.header-menu-items .btn { width: 100%; text-align: start; border-color: transparent; }
+.header-menu-items #logout { border-top: 1px solid var(--line); }
 .eyebrow { color: var(--muted); }
 
 .workspace {
@@ -238,25 +280,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visib
 .btn:hover { background: var(--wash); color: var(--forest-dark); }
 .btn.primary { color: #fff; background: var(--forest); border-color: var(--forest); }
 .btn.primary:hover { color: #fff; background: var(--forest-dark); border-color: var(--forest-dark); }
-
-.nav-tabs {
-  margin: 0.85rem 0 clamp(1.3rem, 4vw, 2.3rem);
-  gap: 0.28rem;
-  border-bottom: 1px solid #bdcabb;
-}
-
-.nav-tabs .nav-link {
-  color: #4c5d50;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0.35rem 0.35rem 0 0;
-  font-weight: 650;
-  padding: 0.65rem clamp(0.6rem, 1.6vw, 1.2rem);
-}
-
-.nav-tabs .nav-link:hover { background: var(--wash); color: var(--forest); }
-.nav-tabs .nav-link.active { color: var(--forest-dark); background: transparent; border-bottom-color: var(--forest); }
 
 .page-heading,.collection-heading {
   display: flex;
@@ -450,6 +473,11 @@ details[open] > summary { margin-bottom: 0.75rem; }
   .chart-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
 }
 
+@media (max-width: 460px) {
+  .masthead-actions:has(.header-menu) .tagline { display: none; }
+  .header-menu { margin: 0; }
+}
+
 @media (max-width: 680px) {
   .masthead { min-height: 3.7rem; padding-inline: 1rem; }
   .brand { font-size: 2rem; }
@@ -461,8 +489,6 @@ details[open] > summary { margin-bottom: 0.75rem; }
   .login-image figcaption { padding: 0.7rem 1rem; }
   .login-panel { padding: 1.35rem; }
   .login-panel h1 { max-width: none; }
-  .nav-tabs { gap: 0.1rem; }
-  .nav-tabs .nav-link { padding-inline: 0.45rem; font-size: 0.79rem; }
   .form-control,.form-select { font-size: 16px; }
   .page-heading { flex-wrap: wrap; }
   .headlines { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
@@ -540,19 +566,12 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .field-trace canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
 .field-trace button { margin: .5rem .5rem .5rem 0; }
 
-.journal-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: .65rem;
-  margin-bottom: .4rem;
-}
-
 .journal-path {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: .25rem .5rem;
+  margin-bottom: .65rem;
   color: var(--muted);
   font-size: .85rem;
 }
@@ -567,7 +586,6 @@ details[open] > summary { margin-bottom: 0.75rem; }
 }
 
 .journal-path [aria-current="page"] { color: var(--ink); font-weight: 700; }
-.journal-bar #logout { flex: none; }
 .specimen-card { position: relative; }
 .specimen-open {
   border: 0;
@@ -611,7 +629,6 @@ details[open] > summary { margin-bottom: 0.75rem; }
   .leaf-record-date { grid-row: 2; grid-column: 1 / 3; }
   .record-arrow { grid-row: 1 / 3; grid-column: 3; }
   .leaf-dashboard-actions { width: 100%; justify-content: space-between; }
-  .journal-bar #logout { font-size: .8rem; }
 }
 
 #label-scanner { margin-block: .8rem 1rem; }

@@ -639,6 +639,21 @@ def test_paint_variegated_monstera_trace(page):
     form.get_by_role("button", name="Save hardened leaf").click()
     expect(page.locator("#notice")).to_have_text("Hardened leaf saved.")
 
+    expect(form.locator('option[value="saved_trace"]')).to_have_text(
+        "Saved plant outline · Leaf 2"
+    )
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Hardened leaf", exact=True).click()
+    form.locator("#historical_leaf_outline").select_option("saved_trace")
+    form.get_by_label("Final blade length").fill("10")
+    form.get_by_label("Final blade width").fill("6")
+    form.get_by_role("button", name="Save hardened leaf").click()
+    expect(page.locator("#notice")).to_have_text("Hardened leaf saved.")
+    expect(page.get_by_role("button", name="Open Leaf 3", exact=True)).to_be_visible()
+    expect(form.locator('option[value="saved_trace"]')).to_have_text(
+        "Saved plant outline · Leaf 2"
+    )
+
     page.get_by_text("Log a Monstera cut", exact=True).click()
     chop = page.locator("[data-chop-form]")
     pieces = chop.locator(".chop-piece")

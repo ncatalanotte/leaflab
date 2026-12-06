@@ -20,6 +20,29 @@ VARIEGATION_COLORS = {
 }
 
 
+def latest_outline_source(leaves):
+    return max(
+        (
+            leaf
+            for leaf in leaves
+            if leaf["blade_shape"] == "photo"
+            and leaf["blade_trace"]
+            and not leaf["blade_trace"].get("template_leaf_id")
+        ),
+        key=lambda leaf: leaf["number"],
+        default=None,
+    )
+
+
+def copy_outline(source):
+    trace = {
+        key: value
+        for key, value in source["blade_trace"].items()
+        if key != "variegation"
+    }
+    return {**trace, "template_leaf_id": str(source["id"])}
+
+
 def selected_paint_color(payload):
     color = payload.get("color") if isinstance(payload, dict) else None
     if color and color not in VARIEGATION_COLORS.values():

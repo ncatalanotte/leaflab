@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from leaflab.domain import DomainError
-from leaflab.leaf_trace import reviewed_trace
+from leaflab.leaf_trace import copy_outline, latest_outline_source, reviewed_trace
 from leaflab.specimen_plate import plate
 
 
@@ -106,3 +106,25 @@ def test_variegation_layers_are_clipped_and_scale_with_the_traced_blade():
     assert result.count("scale(58.5 156.0)") == 2
     with pytest.raises(DomainError):
         reviewed_trace(dict(payload, variegation="oops"), variegation_color="#f4efd7")
+
+
+def test_copy_keeps_geometry_and_new_original_replaces_template():
+    original = dict(
+        id="leaf-1",
+        number=1,
+        blade_shape="photo",
+        blade_trace={
+            "path": "M 0 0 L 1 0 L .5 1 Z",
+            "variegation": {"color": "#bde5b5"},
+        },
+    )
+    copied = dict(
+        id="leaf-2", number=2, blade_shape="photo", blade_trace=copy_outline(original)
+    )
+    assert copied["blade_trace"] == {
+        "path": original["blade_trace"]["path"],
+        "template_leaf_id": "leaf-1",
+    }
+    assert latest_outline_source([copied, original]) == original
+    newer = dict(original, id="leaf-3", number=3)
+    assert latest_outline_source([original, newer, copied]) == newer

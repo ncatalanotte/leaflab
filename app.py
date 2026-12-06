@@ -50,7 +50,13 @@ from leaflab.insights import (
     conditions,
     expanding_leaves,
 )
-from leaflab.leaf_trace import VARIEGATION_COLORS, reviewed_trace, selected_paint_color
+from leaflab.leaf_trace import (
+    VARIEGATION_COLORS,
+    copy_outline,
+    latest_outline_source,
+    reviewed_trace,
+    selected_paint_color,
+)
 from leaflab.model import curve, metrics
 from leaflab.model_v2 import VERSION as FORECAST_VERSION
 from leaflab.photos import Photos
@@ -219,16 +225,23 @@ def trace_brush(prefix):
     )
 
 
+def leaf_outline_choices(source=None):
+    choices = {"inherit": "Use the plant's general outline"}
+    if source:
+        choices["saved_trace"] = f"Saved plant outline · Leaf {source['number']}"
+    return {**choices, **BLADE_SHAPE_CHOICES, "photo": "Trace from photo"}
+
+
 def leaf_outline_picker(prefix):
     return ui.TagList(
         ui.input_select(
             f"{prefix}_leaf_outline",
             "Leaf outline",
-            {
-                "inherit": "Use the plant's outline",
-                **BLADE_SHAPE_CHOICES,
-                "photo": "Trace from photo",
-            },
+            leaf_outline_choices(),
+        ),
+        ui.panel_conditional(
+            f"input.{prefix}_leaf_outline === 'saved_trace'",
+            ui.p("This copies the saved shape and uses this leaf’s measurements."),
         ),
         ui.panel_conditional(
             f"input.{prefix}_leaf_outline === 'photo'",
@@ -435,6 +448,29 @@ def server(input, output, session):
             if selected_plant()
             else []
         )
+
+    @reactive.calc
+    def saved_outline_source():
+        return latest_outline_source(leaves())
+
+    outline_choice_context = reactive.value(None)
+
+    @reactive.effect
+    def update_saved_outline_choices():
+        if not signed_in():
+            outline_choice_context.set(None)
+            return
+        source = saved_outline_source()
+        context = (selected_plant(), source["id"] if source else None)
+        with reactive.isolate():
+            if outline_choice_context.get() == context:
+                return
+        outline_choice_context.set(context)
+        choices = leaf_outline_choices(source)
+        for prefix in ("new", "historical"):
+            ui.update_select(
+                f"{prefix}_leaf_outline", choices=choices, selected="inherit"
+            )
 
     @reactive.calc
     def selected_leaf():
@@ -2549,6 +2585,13 @@ def server(input, output, session):
 
     def reviewed_leaf_outline(prefix):
         outline = input[f"{prefix}_leaf_outline"]()
+        if outline == "saved_trace":
+            source = saved_outline_source()
+            if not source:
+                raise DomainError(
+                    "Trace a leaf on this plant before reusing its outline."
+                )
+            return "photo", json_data(copy_outline(source))
         if outline not in {"inherit", "photo", *BLADE_SHAPE_CHOICES}:
             raise DomainError("Choose a leaf outline.")
         trace_id = f"{prefix}_confirmed_leaf_trace"

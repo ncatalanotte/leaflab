@@ -76,3 +76,11 @@ document.addEventListener("keydown", (event) => {
     menu.querySelector("summary").focus();
   }
 });
+
+Shiny.addCustomMessageHandler("leaflab.closePlantForm", (_message) => {
+  const form = document.getElementById("collection_plant");
+  if (form) {
+    form.open = false;
+    form.hidden = true;
+  }
+});

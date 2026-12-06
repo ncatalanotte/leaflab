@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from shiny import reactive, render, ui
 
 from .collection_records import (
@@ -14,12 +16,17 @@ from .collection_records import (
 from .domain import DomainError
 
 
-def pot_inputs(prefix, choices, *, unlink=False):
+def pot_inputs(prefix, choices, *, unlink=False, selected=""):
     return ui.TagList(
         ui.input_select(
             f"{prefix}_pot",
             "Pot",
-            {"": "No pot" if unlink else "Assign later", "new": "New pot", **choices},
+            {
+                "": "No pot" if unlink else "Assign later",
+                **choices,
+                "new": "Create a new pot",
+            },
+            selected=selected,
         ),
         ui.panel_conditional(
             f"input.{prefix}_pot === 'new'",
@@ -147,7 +154,33 @@ def register(
     @output
     @render.ui
     def setup_pot_form():
-        return pot_inputs("setup", pots()) if signed_in() else None
+        if not signed_in():
+            return None
+        data = index()
+        existing = {}
+        for pot in data["pots"]:
+            names = [
+                plant["nickname"]
+                for plant in plants()
+                if data["occupancy"].get(plant["id"]) == pot["id"]
+            ]
+            existing[str(pot["id"])] = (
+                f"{pot['name']} · {', '.join(names) if names else 'Empty'} · {size_text(pot)}"
+            )
+        default = pot_choice()
+        if not default and selected_plant():
+            default = str(data["occupancy"].get(UUID(selected_plant()), ""))
+        return ui.tags.fieldset(
+            ui.tags.legend("Where is this plant potted?"),
+            ui.p(
+                "Choose an existing pot to share it with another plant, or create a new one.",
+                class_="analysis-note",
+            ),
+            pot_inputs(
+                "setup", existing, selected=default if default in existing else ""
+            ),
+            class_="pot-setup",
+        )
 
     def resolve(raw):
         match = records.resolve(identity.owner(), raw)
@@ -206,6 +239,20 @@ def register(
                 ),
             ),
             "Pot move recorded.",
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_pot_size)
+    def save_pot_size():
+        action(
+            lambda owner: records.update_pot_size(
+                owner,
+                pot_choice(),
+                input.edited_pot_diameter(),
+                input.edited_pot_depth(),
+                input.edited_pot_unit(),
+            ),
+            "Pot size saved.",
         )
 
     @reactive.effect

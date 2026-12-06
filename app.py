@@ -150,6 +150,8 @@ def server(input, output, session):
         else:
             set_notice(success)
             invalidate()
+            return True
+        return False
 
     @render.text
     def notice():
@@ -629,17 +631,20 @@ def server(input, output, session):
                     ui.tags.details(
                         ui.tags.summary("Add a plant"),
                         ui.input_text("species", "Scientific name"),
-                        ui.input_text("nickname", "Nickname"),
+                        ui.input_text(
+                            "nickname",
+                            "Nickname",
+                            placeholder="Optional · a name is generated if blank",
+                        ),
+                        ui.output_ui("setup_pot_form"),
                         ui.input_text("common_name", "Common name"),
                         ui.input_text("cultivar", "Cultivar"),
-                        ui.input_text("accession", "Accession ID"),
                         ui.input_text("acquired", "Acquired date (YYYY-MM-DD)"),
                         ui.input_text("plant_medium", "Current medium"),
                         ui.input_select(
                             "plant_variegation", "Variegation", VARIEGATION
                         ),
                         ui.input_text("nursery_label", "Nursery label (optional)"),
-                        ui.output_ui("setup_pot_form"),
                         ui.input_action_button(
                             "create_plant", "Add plant", class_="primary"
                         ),
@@ -1404,8 +1409,23 @@ def server(input, output, session):
                             pot["name"],
                             size_text(pot),
                             names,
-                            f"Set up {pot['started_on']:%b %d, %Y}",
+                            f"Set up {pot['started_on']:%b %d, %Y}"
+                            if pot["started_on"]
+                            else None,
                         ],
+                    ),
+                    ui.tags.details(
+                        ui.tags.summary("Edit pot size"),
+                        ui.input_text("edited_pot_diameter", "Diameter"),
+                        ui.input_text("edited_pot_depth", "Depth (optional)"),
+                        ui.input_select("edited_pot_unit", "Unit", ["in", "cm"]),
+                        ui.input_action_button("save_pot_size", "Save pot size"),
+                    ),
+                    ui.tags.button(
+                        "Add plant to this pot",
+                        type="button",
+                        class_="btn primary",
+                        data_collection_form="collection_plant",
                     ),
                     ui.h2("Current occupants"),
                     ui.div(
@@ -1456,7 +1476,13 @@ def server(input, output, session):
                     key=lambda move: (move["moved_on"], move["created_at"]),
                     default=None,
                 )
-                return pot_map.get(entry["pot_id"]) if entry else None
+                if entry:
+                    return pot_map.get(entry["pot_id"])
+                return (
+                    pot_map.get(plant["initial_pot_id"])
+                    if plant["initial_pot_on"] and plant["initial_pot_on"] <= emerged
+                    else None
+                )
 
             active = []
             earlier = []
@@ -1550,6 +1576,12 @@ def server(input, output, session):
                     else None,
                     class_="leaf-dashboard-actions",
                 ),
+                ui.p(
+                    ui.tags.code(
+                        label_code("PRO" if provenance else "PLT", label_source["id"])
+                    ),
+                    class_="analysis-note",
+                ),
                 label_preview(
                     "PRO" if provenance else "PLT",
                     label_source,
@@ -1611,6 +1643,15 @@ def server(input, output, session):
                 ),
                 ui.tags.details(
                     ui.tags.summary("Pot and move history"),
+                    ui.p(
+                        "Initial placement · ",
+                        pot_map[plant["initial_pot_id"]]["name"],
+                        f" · {plant['initial_pot_on']:%b %d, %Y}"
+                        if plant["initial_pot_on"]
+                        else " · date not recorded",
+                    )
+                    if plant["initial_pot_id"]
+                    else None,
                     pot_inputs(
                         "move",
                         record_options(
@@ -1813,7 +1854,7 @@ def server(input, output, session):
 
     @reactive.effect
     @reactive.event(input.create_plant)
-    def add_plant():
+    async def add_plant():
         def operation(owner):
             row = service.create_plant(
                 owner,
@@ -1821,7 +1862,6 @@ def server(input, output, session):
                 nickname=input.nickname(),
                 common_name=input.common_name(),
                 cultivar=input.cultivar(),
-                accession=input.accession(),
                 acquired=calendar_date.fromisoformat(input.acquired())
                 if input.acquired()
                 else None,
@@ -1837,7 +1877,18 @@ def server(input, output, session):
             pot_choice.set("")
             leaf_choice.set("")
 
-        action(operation, "Plant added. Its label is ready to print.")
+        if action(operation, "Plant added. Its label is ready to print."):
+            for field in (
+                "nickname",
+                "common_name",
+                "cultivar",
+                "acquired",
+                "plant_medium",
+                "nursery_label",
+            ):
+                ui.update_text(field, value="")
+            ui.update_select("plant_variegation", selected="Unknown")
+            await session.send_custom_message("leaflab.closePlantForm", {})
 
     @reactive.effect
     @reactive.event(input.save_plant_identity)

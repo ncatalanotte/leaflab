@@ -271,3 +271,20 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
         page.get_by_role("heading", name="Synthetic corm batch 1", exact=True)
     ).to_be_visible()
     expect(page.locator("#propagation_view .label-code")).to_contain_text("PRO-")
+    page.get_by_role("tab", name="Collection", exact=True).click()
+    page.get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True).click()
+    page.get_by_role("button", name="Add plant to this pot", exact=True).click()
+    expect(
+        page.get_by_label("Pot", exact=True).locator("option:checked")
+    ).to_contain_text("Test shared pot")
+    expect(page.get_by_label("Accession ID", exact=True)).to_have_count(0)
+    page.get_by_label("Scientific name", exact=True).fill("Alocasia macrorrhizos")
+    page.get_by_label("Nickname", exact=True).fill("")
+    page.get_by_role("button", name="Add plant", exact=True).click()
+    expect(page.locator("#notice")).to_have_text(
+        "Plant added. Its label is ready to print."
+    )
+    expect(page.locator("#collection_title h1")).to_contain_text(
+        "Alocasia macrorrhizos · "
+    )
+    expect(page.locator("#collection .analysis-note code")).to_contain_text("PLT-")

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 
-from .db import insert, one, transaction
+from .db import insert, one, rows, transaction
 from .domain import DomainError, inches
 
 PREFIXES = {"PLT": "plants", "POT": "pots", "PRO": "propagation"}
@@ -48,6 +48,8 @@ def label_code(prefix, key):
 
 
 def size_text(pot):
+    if pot["diameter_cm"] is None:
+        return "Size not recorded"
     return f"Ø {pot['diameter_cm']:g} cm" + (
         f" × {pot['depth_cm']:g} cm deep" if pot["depth_cm"] else ""
     )
@@ -69,14 +71,15 @@ def optional_date(value):
         raise DomainError("Enter a valid date.") from None
 
 
-def owned(conn, owner, table, key):
+def owned(conn, owner, table, key, *, lock=False):
     try:
         key = UUID(str(key))
     except ValueError:
         raise DomainError("Choose an available record.") from None
     record = one(
         conn,
-        f"SELECT * FROM leaflab.{table} WHERE owner_id=:o AND id=:id",
+        f"SELECT * FROM leaflab.{table} WHERE owner_id=:o AND id=:id"
+        + (" FOR UPDATE" if lock else ""),
         o=owner.id,
         id=key,
     )
@@ -85,35 +88,52 @@ def owned(conn, owner, table, key):
     return record
 
 
-def new_pot(conn, owner, *, name, diameter, depth, unit, medium, on):
-    def cm(value):
-        result = (inches(value, unit) * Decimal("2.54")).quantize(Decimal(".01"))
-        if not 0 < result <= 1000:
-            raise DomainError("Enter a pot dimension between 0.01 and 1,000 cm.")
-        return result
+def pot_dimension(value, unit):
+    if not value:
+        return None
+    result = (inches(value, unit) * Decimal("2.54")).quantize(Decimal(".01"))
+    if not 0 < result <= 1000:
+        raise DomainError("Enter a pot dimension between 0.01 and 1,000 cm.")
+    return result
 
+
+def new_pot(conn, owner, *, name, diameter, depth, unit, medium, on):
     return insert(
         conn,
         "pots",
         owner_id=owner.id,
         name=required(name, "a pot name"),
-        diameter_cm=cm(diameter),
-        depth_cm=cm(depth) if depth else None,
+        diameter_cm=pot_dimension(diameter, unit),
+        depth_cm=pot_dimension(depth, unit),
         medium=str(medium or "").strip()[:180] or None,
         started_on=on,
     )
 
 
-def assign_pot(conn, owner, plant, selection, on, dimensions=None):
+def assign_pot(conn, owner, plant, selection, on, dimensions=None, *, initial=False):
     if selection == "new":
         pot = new_pot(conn, owner, on=on, **dimensions)["id"]
     elif selection:
         pot = owned(conn, owner, "pots", selection)["id"]
     else:
         pot = None
-    insert(
-        conn, "pot_moves", owner_id=owner.id, plant_id=plant, pot_id=pot, moved_on=on
-    )
+    if initial:
+        if pot is None:
+            raise DomainError("Choose an existing pot or create one.")
+        conn.execute(
+            text("""UPDATE leaflab.plants SET initial_pot_id=:pot, initial_pot_on=:on
+            WHERE owner_id=:o AND id=:id"""),
+            dict(pot=pot, on=on, o=owner.id, id=plant),
+        )
+    else:
+        insert(
+            conn,
+            "pot_moves",
+            owner_id=owner.id,
+            plant_id=plant,
+            pot_id=pot,
+            moved_on=on,
+        )
     return pot
 
 
@@ -136,16 +156,52 @@ class CollectionRecords:
                     conn, owner, table, "ORDER BY created_at DESC"
                 )
             data["occupancy"] = {
-                move["plant_id"]: move["pot_id"]
-                for move in reversed(
-                    sorted(
-                        data["pot_moves"],
-                        key=lambda move: (move["moved_on"], move["created_at"]),
-                        reverse=True,
-                    )
+                row["id"]: row["initial_pot_id"]
+                for row in rows(
+                    conn,
+                    "SELECT id, initial_pot_id FROM leaflab.plants WHERE owner_id=:o AND initial_pot_id IS NOT NULL",
+                    o=owner.id,
                 )
             }
+            data["occupancy"].update(
+                {
+                    move["plant_id"]: move["pot_id"]
+                    for move in sorted(
+                        data["pot_moves"],
+                        key=lambda row: (row["moved_on"], row["created_at"]),
+                    )
+                }
+            )
             return data
+
+    def update_pot_size(self, owner, key, diameter, depth, unit):
+        width, height = pot_dimension(diameter, unit), pot_dimension(depth, unit)
+        if width is None and height is None:
+            raise DomainError("Enter a pot diameter or depth.")
+        with transaction(self.engine, owner) as conn:
+            pot = owned(conn, owner, "pots", key)
+            conn.execute(
+                text("""UPDATE leaflab.pots SET diameter_cm=COALESCE(:diameter,diameter_cm),
+                depth_cm=COALESCE(:depth,depth_cm) WHERE owner_id=:o AND id=:id"""),
+                dict(diameter=width, depth=height, o=owner.id, id=pot["id"]),
+            )
+
+    def backfill_pot(self, owner, plant, *, selection, on=None, dimensions=None):
+        """Record a pot already in use without recording a movement."""
+        with transaction(self.engine, owner) as conn:
+            item = owned(conn, owner, "plants", plant, lock=True)
+            if item["initial_pot_id"]:
+                return item["initial_pot_id"]
+            if one(
+                conn,
+                "SELECT id FROM leaflab.pot_moves WHERE owner_id=:o AND plant_id=:id LIMIT 1",
+                o=owner.id,
+                id=item["id"],
+            ):
+                raise DomainError("This plant already has recorded pot history.")
+            return assign_pot(
+                conn, owner, item["id"], selection, on, dimensions, initial=True
+            )
 
     def identify(
         self,
@@ -183,7 +239,7 @@ class CollectionRecords:
 
     def move(self, owner, plant, **values):
         with transaction(self.engine, owner) as conn:
-            plant = owned(conn, owner, "plants", plant)
+            plant = owned(conn, owner, "plants", plant, lock=True)
             return assign_pot(conn, owner, plant["id"], **values)
 
     def add_pot_event(self, owner, pot, on, kind, notes):
@@ -381,7 +437,9 @@ class CollectionRecords:
                 variegation=variegation,
             )
             if record["pot_id"]:
-                assign_pot(conn, owner, plant["id"], str(record["pot_id"]), on)
+                assign_pot(
+                    conn, owner, plant["id"], str(record["pot_id"]), on, initial=True
+                )
             conn.execute(
                 text(
                     "UPDATE leaflab.propagation SET resulting_plant_id=:plant WHERE owner_id=:o AND id=:id"

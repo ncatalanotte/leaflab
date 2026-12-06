@@ -24,6 +24,12 @@ UUID_FIELDS = {
     "run_id",
     "forecast_id",
     "measurement_id",
+    "initial_pot_id",
+    "pot_id",
+    "parent_plant_id",
+    "resulting_plant_id",
+    "batch_id",
+    "propagation_id",
 }
 
 

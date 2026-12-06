@@ -53,7 +53,13 @@ def restore_export(engine, owner, exported):
                 records = sorted(records, key=lambda row: row["created_at"])
             for record in records:
                 if table == "plants":
-                    record = {"variegation": "Unknown", "nursery_label": None, **record}
+                    record = {
+                        "variegation": "Unknown",
+                        "nursery_label": None,
+                        "initial_pot_id": None,
+                        "initial_pot_on": None,
+                        **record,
+                    }
                 if table == "measurements":
                     record = {
                         "width_in": None,

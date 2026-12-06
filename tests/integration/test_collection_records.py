@@ -1,5 +1,6 @@
 import os
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -75,3 +76,38 @@ def test_shared_pot_and_propagation_have_owner_scoped_stable_labels():
     assert records.promote(owner, child["id"], "Corm A", "Unknown", on) == result
     assert records.resolve(owner, child_code)[1]["resulting_plant_id"] == result
     assert len(service.export_owner_data(owner)["propagation"]) == 3
+
+
+def test_backfilled_pot_is_initial_placement_and_keeps_generated_identifier():
+    url = os.environ.get("LEAFLAB_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set the isolated runtime PostgreSQL URL")
+    owner = Owner(uuid4())
+    service = Service(engine_for(url))
+    records = CollectionRecords(service)
+    first = service.create_plant(owner, species="Anthurium test")
+    assert first["nickname"].endswith(label_code("PLT", first["id"])[-5:])
+    initial = dict(
+        selection="new",
+        dimensions=dict(
+            name="Established pot", diameter=None, depth=None, unit="in", medium=None
+        ),
+    )
+    pot = records.backfill_pot(owner, first["id"], **initial)
+    assert records.backfill_pot(owner, first["id"], **initial) == pot
+    records.update_pot_size(owner, str(pot), "6", None, "in")
+    on = date(2026, 1, 2)
+    other = service.create_plant(
+        owner, species=first["species"], pot_setup={"selection": str(pot), "on": on}
+    )
+    state = records.index(owner)
+    assert len(state["pots"]) == 1
+    assert state["pots"][0]["diameter_cm"] == Decimal("15.24")
+    assert state["pot_moves"] == []
+    assert state["occupancy"] == {first["id"]: pot, other["id"]: pot}
+    rows = {row["id"]: row for row in service.list_plants(owner)}
+    assert rows[first["id"]]["initial_pot_on"] is None
+    assert rows[other["id"]]["initial_pot_on"] == on
+    records.move(owner, first["id"], selection="", on=date(2026, 1, 3))
+    assert records.index(owner)["occupancy"][first["id"]] is None
+    assert records.index(owner)["occupancy"][other["id"]] == pot

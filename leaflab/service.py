@@ -4,7 +4,7 @@ import io
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
@@ -19,6 +19,7 @@ from .width import width_projection
 
 TABLES = (
     "profiles",
+    "pots",
     "plants",
     "leaves",
     "measurements",
@@ -30,7 +31,6 @@ TABLES = (
     "photos",
     "research_choices",
     "field_entries",
-    "pots",
     "pot_moves",
     "pot_events",
     "propagation",
@@ -63,9 +63,16 @@ class Service:
                 conn, owner, "plants", "ORDER BY archived,nickname,created_at"
             )
 
-    def create_plant(self, owner, *, species, nickname, pot_setup=None, **fields):
-        if not species.strip() or not nickname.strip():
-            raise DomainError("Enter both scientific name and nickname")
+    def create_plant(self, owner, *, species, nickname="", pot_setup=None, **fields):
+        from .collection_records import assign_pot, label_code
+
+        scientific = species.strip()
+        if not scientific:
+            raise DomainError("Enter a scientific name.")
+        plant_id = uuid4()
+        nickname = (
+            nickname.strip() or f"{scientific} · {label_code('PLT', plant_id)[-5:]}"
+        )
         with transaction(self.engine, owner) as conn:
             known = one(
                 conn,
@@ -76,15 +83,16 @@ class Service:
                 conn,
                 "plants",
                 owner_id=owner.id,
-                species=species.strip(),
+                id=plant_id,
+                species=scientific,
                 species_id=known["id"] if known else None,
                 nickname=nickname.strip(),
                 **fields,
             )
             if pot_setup:
-                from .collection_records import assign_pot
-
-                assign_pot(conn, owner, plant["id"], **pot_setup)
+                pot_id = assign_pot(conn, owner, plant["id"], initial=True, **pot_setup)
+                plant["initial_pot_id"] = pot_id
+                plant["initial_pot_on"] = pot_setup["on"]
             return plant
 
     def archive_plant(self, owner, plant, archived=True):

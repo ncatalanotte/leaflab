@@ -684,3 +684,6 @@ details[open] > summary { margin-bottom: 0.75rem; }
 }
 .width-panel { margin-top: 1rem; }
 #dashboard:has(.dashboard-empty) ~ .width-panel { display: none; }
+
+.pot-setup { padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .55rem; margin: .45rem 0 .95rem; }
+.pot-setup legend { float: none; width: auto; padding-inline: .35rem; font-size: 1rem; font-weight: 700; }

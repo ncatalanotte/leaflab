@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from datetime import date as calendar_date
 from pathlib import Path
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import plotly
 from htmltools import HTMLDependency
@@ -14,6 +14,23 @@ from starlette.responses import Response
 
 from leaflab.auth import AuthError, Identity
 from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
+from leaflab.collection_records import (
+    VARIEGATION,
+    CollectionRecords,
+    label_code,
+    size_text,
+    species_name,
+)
+from leaflab.collection_ui import (
+    label_preview,
+    pot_inputs,
+    pot_values,
+    propagation_panel,
+    record_for,
+    scanner_panel,
+)
+from leaflab.collection_ui import options as record_options
+from leaflab.collection_ui import register as register_records
 from leaflab.config import Config
 from leaflab.db import engine_for
 from leaflab.diagnostics import replay_fit, revision_reasons
@@ -49,6 +66,7 @@ from leaflab.service import DAY, TABLES, Service, export_csv, json_data
 
 config = Config.load()
 service = Service(engine_for(config.database))
+collection_records = CollectionRecords(service)
 photos = Photos(service.engine, config.auth_url, config.auth_key)
 beta = Beta(service.engine, config)
 app_ui = ui.page_fluid(
@@ -62,6 +80,9 @@ app_ui = ui.page_fluid(
     ui.tags.script(src="time-input.js", defer=True),
     ui.tags.script(src="charts.js", defer=True),
     ui.tags.script(src="collection.js", defer=True),
+    ui.tags.script(src="vendor/jsbarcode-3.11.6.min.js", defer=True),
+    ui.tags.script(src="vendor/zxing-browser-0.1.5.min.js", defer=True),
+    ui.tags.script(src="labels.js", defer=True),
     ui.tags.script(src="field-trace.js", defer=True),
     ui.tags.script(src="beta-auth.js", defer=True) if config.captcha_site_key else None,
     ui.tags.script(
@@ -77,7 +98,7 @@ app_ui = ui.page_fluid(
             ui.span("LeafLab"),
             class_="brand",
         ),
-        ui.span("Anthurium growth journal", class_="tagline"),
+        ui.span("Aroid growth journal", class_="tagline"),
         class_="masthead",
     ),
     ui.tags.main(
@@ -95,6 +116,9 @@ def server(input, output, session):
     request = reactive.value(uuid4())
     request_payload = reactive.value(None)
     plant_choice = reactive.value("")
+    species_choice = reactive.value("")
+    pot_choice = reactive.value("")
+    prop_choice = reactive.value("")
     leaf_choice = reactive.value("")
     last_uploaded_file = reactive.value(None)
 
@@ -146,6 +170,14 @@ def server(input, output, session):
         return service.list_plants(identity.owner())
 
     @reactive.calc
+    def collection_index():
+        revision.get()
+        return collection_records.index(identity.owner())
+
+    def today():
+        return datetime.now(UTC).astimezone(ZoneInfo(zone())).date()
+
+    @reactive.calc
     def selected_plant():
         options = plants()
         selected = plant_choice.get()
@@ -186,18 +218,46 @@ def server(input, output, session):
             return
         destination, value = event.get("destination"), event.get("value")
         if destination == "collection":
+            species_choice.set("")
+            pot_choice.set("")
             plant_choice.set("")
             leaf_choice.set("")
+        elif destination == "species":
+            if not any(
+                species_name(row["species"]).casefold() == value for row in plants()
+            ):
+                return
+            species_choice.set(value)
+            pot_choice.set("")
+            plant_choice.set("")
+            leaf_choice.set("")
+        elif destination == "pot":
+            if not record_for(collection_index()["pots"], value):
+                return
+            pot_choice.set(value)
+            species_choice.set("")
+            plant_choice.set("")
+            leaf_choice.set("")
+        elif destination == "propagation":
+            if value and not record_for(collection_index()["propagation"], value):
+                return
+            prop_choice.set(value or "")
+            ui.update_navset("navigation", selected="Propagation")
+            return
         elif destination == "plant":
             if not any(str(row["id"]) == value for row in plants()):
                 return
             plant_choice.set(value)
+            pot_choice.set("")
             leaf_choice.set("")
-        elif destination == "leaf":
+        elif destination in {"leaf", "log_leaf"}:
             if not any(str(row["id"]) == value for row in leaves()):
                 return
             leaf_choice.set(value)
-            ui.update_navset("navigation", selected="Dashboard")
+            ui.update_navset(
+                "navigation",
+                selected="Log" if destination == "log_leaf" else "Dashboard",
+            )
             return
         elif destination == "measurement" and selected_leaf():
             ui.update_navset("navigation", selected="Log")
@@ -216,6 +276,12 @@ def server(input, output, session):
         )
         return ui.tags.nav(
             route_button("All plants", "collection"),
+            ui.span("/", aria_hidden="true"),
+            route_button(
+                species_name(plant["species"]),
+                "species",
+                value=species_name(plant["species"]).casefold(),
+            ),
             ui.span("/", aria_hidden="true"),
             route_button(plant["nickname"], "plant", value=str(plant["id"])),
             ui.span("/", aria_hidden="true") if leaf else None,
@@ -403,6 +469,9 @@ def server(input, output, session):
         signed_in.set(False)
         pending_code.set(None)
         plant_choice.set("")
+        species_choice.set("")
+        pot_choice.set("")
+        prop_choice.set("")
         leaf_choice.set("")
         request.set(uuid4())
         invalidate()
@@ -546,6 +615,7 @@ def server(input, output, session):
                         id="collection_leaf",
                         hidden=True,
                     ),
+                    scanner_panel(),
                     ui.output_ui("collection"),
                     ui.output_ui("active_checklist"),
                     ui.tags.details(
@@ -557,6 +627,11 @@ def server(input, output, session):
                         ui.input_text("accession", "Accession ID"),
                         ui.input_text("acquired", "Acquired date (YYYY-MM-DD)"),
                         ui.input_text("plant_medium", "Current medium"),
+                        ui.input_select(
+                            "plant_variegation", "Variegation", VARIEGATION
+                        ),
+                        ui.input_text("nursery_label", "Nursery label (optional)"),
+                        ui.output_ui("setup_pot_form"),
                         ui.input_action_button(
                             "create_plant", "Add plant", class_="primary"
                         ),
@@ -653,6 +728,7 @@ def server(input, output, session):
                     ui.output_ui("species_benchmark"),
                 ),
                 field_panel(),
+                propagation_panel(),
                 ui.nav_panel("History", ui.output_ui("history")),
                 ui.nav_panel(
                     "Settings",
@@ -673,6 +749,27 @@ def server(input, output, session):
                 selected="Collection",
             ),
         )
+
+    register_records(
+        input,
+        output,
+        signed_in,
+        identity,
+        collection_index,
+        collection_records,
+        plants,
+        selected_plant,
+        plant_choice,
+        leaf_choice,
+        species_choice,
+        pot_choice,
+        prop_choice,
+        route_button,
+        action,
+        set_notice,
+        today,
+        service,
+    )
 
     def serve_photo(request):
         try:
@@ -1169,6 +1266,29 @@ def server(input, output, session):
             (row for row in plants() if str(row["id"]) == selected_plant()), None
         )
         if not plant:
+            pot = (
+                record_for(collection_index()["pots"], pot_choice())
+                if pot_choice()
+                else None
+            )
+            if pot:
+                return ui.TagList(
+                    route_button("All plants", "collection"), ui.h1(pot["name"])
+                )
+            if species_choice():
+                scientific = next(
+                    (
+                        species_name(row["species"])
+                        for row in plants()
+                        if species_name(row["species"]).casefold() == species_choice()
+                    ),
+                    "",
+                )
+                if scientific:
+                    return ui.TagList(
+                        route_button("All plants", "collection"),
+                        ui.h1(ui.tags.em(scientific)),
+                    )
             return ui.h1("Collection")
         return ui.TagList(
             ui.h1(plant["nickname"]),
@@ -1183,12 +1303,95 @@ def server(input, output, session):
         plant = next(
             (row for row in plants() if str(row["id"]) == selected_plant()), None
         )
+        data = collection_index()
+        pot_map = {row["id"]: row for row in data["pots"]}
+        occupancy = data["occupancy"]
+        if pot_choice() and not plant:
+            pot = record_for(data["pots"], pot_choice())
+            if pot:
+                occupants = [
+                    row for row in plants() if occupancy.get(row["id"]) == pot["id"]
+                ]
+                names = " · ".join(row["nickname"] for row in occupants)
+                taxa = list(
+                    dict.fromkeys(species_name(row["species"]) for row in occupants)
+                )
+                events = [
+                    row for row in data["pot_events"] if row["pot_id"] == pot["id"]
+                ]
+                return ui.TagList(
+                    ui.p(
+                        size_text(pot), " · ", pot["medium"] or "Substrate unrecorded"
+                    ),
+                    label_preview(
+                        "POT",
+                        pot,
+                        " / ".join(taxa) or pot["name"],
+                        None,
+                        [
+                            pot["name"],
+                            size_text(pot),
+                            names,
+                            f"Set up {pot['started_on']:%b %d, %Y}",
+                        ],
+                    ),
+                    ui.h2("Current occupants"),
+                    ui.div(
+                        *(
+                            route_button(
+                                f"{row['nickname']} · {label_code('PLT', row['id'])[-5:]}",
+                                "plant",
+                                value=str(row["id"]),
+                            )
+                            for row in occupants
+                        )
+                    )
+                    if occupants
+                    else ui.p("No plants currently assigned."),
+                    ui.tags.details(
+                        ui.tags.summary("Log a shared pot event"),
+                        ui.input_date("pot_event_date", "Date", value=today()),
+                        ui.input_select(
+                            "pot_event_kind",
+                            "Event",
+                            ["Watered", "Substrate changed", "Other"],
+                        ),
+                        ui.input_text_area("pot_event_notes", "Notes"),
+                        ui.input_action_button("save_pot_event", "Save pot event"),
+                    ),
+                    table(
+                        ["Date", "Pot event", "Notes"],
+                        [
+                            (row["event_on"], row["kind"], row["notes"])
+                            for row in events
+                        ],
+                    )
+                    if events
+                    else None,
+                )
         if plant:
+            movements = [
+                row for row in data["pot_moves"] if row["plant_id"] == plant["id"]
+            ]
+
+            def pot_at_emergence(leaf):
+                if not leaf["emergence"]:
+                    return None
+                emerged = leaf["emergence"].astimezone(ZoneInfo(zone())).date()
+                candidates = (move for move in movements if move["moved_on"] <= emerged)
+                entry = max(
+                    candidates,
+                    key=lambda move: (move["moved_on"], move["created_at"]),
+                    default=None,
+                )
+                return pot_map.get(entry["pot_id"]) if entry else None
+
             active = []
             earlier = []
             active_status = {"expanding", "pre_emergence"}
             for leaf in leaves():
                 group = active if leaf["status"] in active_status else earlier
+                emergence_pot = pot_at_emergence(leaf)
                 group.append(
                     route_button(
                         ui.TagList(
@@ -1200,9 +1403,16 @@ def server(input, output, session):
                                 class_="plant-phase",
                             ),
                             ui.span(
-                                date(leaf["emergence"], zone(), leaf["precision"])
+                                ui.span(
+                                    date(leaf["emergence"], zone(), leaf["precision"])
+                                )
                                 if leaf["emergence"]
                                 else "Emergence unrecorded",
+                                ui.span(
+                                    f" · {emergence_pot['name']} ({size_text(emergence_pot)})"
+                                )
+                                if emergence_pot
+                                else None,
                                 class_="leaf-record-date",
                             ),
                             ui.span("›", class_="record-arrow", aria_hidden="true"),
@@ -1213,7 +1423,171 @@ def server(input, output, session):
                         aria_label=f"Open Leaf {leaf['number']}",
                     )
                 )
+            pot = pot_map.get(occupancy.get(plant["id"]))
+            provenance = next(
+                (
+                    row
+                    for row in data["propagation"]
+                    if row["resulting_plant_id"] == plant["id"]
+                ),
+                None,
+            )
+            related = [
+                row
+                for row in data["propagation"]
+                if row["parent_plant_id"] == plant["id"]
+            ]
+            label_source = provenance or plant
+            provenance_leaves = [
+                row
+                for row in data["propagation_leaves"]
+                if provenance and row["propagation_id"] == provenance["id"]
+            ]
+            source_plant = next(
+                (
+                    row
+                    for row in plants()
+                    if provenance and row["id"] == provenance["parent_plant_id"]
+                ),
+                None,
+            )
+            measured_on = plant["acquired"]
             return ui.TagList(
+                ui.div(
+                    ui.span(plant["variegation"], class_="phase-label"),
+                    route_button(
+                        f"{pot['name']} · {size_text(pot)}", "pot", value=str(pot["id"])
+                    )
+                    if pot
+                    else ui.span("No pot assigned"),
+                    route_button(
+                        "Log measurement",
+                        "log_leaf",
+                        value=active[0].attrs["data-journal-value"],
+                        class_="btn primary",
+                    )
+                    if len(active) == 1
+                    else None,
+                    ui.tags.button(
+                        "Start new leaf",
+                        type="button",
+                        class_="btn",
+                        data_collection_form="collection_leaf",
+                    )
+                    if not plant["archived"]
+                    else None,
+                    class_="leaf-dashboard-actions",
+                ),
+                label_preview(
+                    "PRO" if provenance else "PLT",
+                    label_source,
+                    species_name(plant["species"]),
+                    plant["common_name"],
+                    [
+                        plant["nickname"],
+                        plant["cultivar"],
+                        plant["variegation"],
+                        f"Acquired {measured_on:%b %d, %Y}" if measured_on else None,
+                        " · ".join(
+                            filter(
+                                None,
+                                [
+                                    provenance["method"],
+                                    provenance["position"],
+                                    "Air-layered"
+                                    if provenance["air_layered"]
+                                    else None,
+                                    f"Started {provenance['started_on']:%b %d, %Y}",
+                                ],
+                            )
+                        )
+                        if provenance
+                        else None,
+                        f"Parent {source_plant['nickname']}" if source_plant else None,
+                    ],
+                ),
+                ui.tags.details(
+                    ui.tags.summary("Edit plant identification"),
+                    ui.input_text(
+                        "edit_species",
+                        "Scientific name",
+                        value=species_name(plant["species"]),
+                    ),
+                    ui.input_text(
+                        "edit_nickname", "Plant label", value=plant["nickname"]
+                    ),
+                    ui.input_text(
+                        "edit_common", "Common name", value=plant["common_name"] or ""
+                    ),
+                    ui.input_text(
+                        "edit_cultivar", "Cultivar", value=plant["cultivar"] or ""
+                    ),
+                    ui.input_select(
+                        "edit_variegation",
+                        "Variegation",
+                        VARIEGATION,
+                        selected=plant["variegation"],
+                    ),
+                    ui.input_text(
+                        "edit_nursery",
+                        "Nursery label",
+                        value=plant["nursery_label"] or "",
+                    ),
+                    ui.input_action_button(
+                        "save_plant_identity", "Save identification"
+                    ),
+                ),
+                ui.tags.details(
+                    ui.tags.summary("Pot and move history"),
+                    pot_inputs(
+                        "move",
+                        record_options(
+                            data["pots"],
+                            lambda row: f"{row['name']} · {size_text(row)}",
+                        ),
+                        unlink=True,
+                    ),
+                    ui.input_date("move_date", "Moved on", value=today()),
+                    ui.input_action_button("save_pot_move", "Record pot move"),
+                    table(
+                        ["Date", "Pot"],
+                        [
+                            (
+                                move["moved_on"],
+                                pot_map[move["pot_id"]]["name"]
+                                if move["pot_id"]
+                                else "No pot",
+                            )
+                            for move in sorted(
+                                movements, key=lambda row: row["moved_on"], reverse=True
+                            )
+                        ],
+                    )
+                    if movements
+                    else None,
+                ),
+                route_button(
+                    f"Origin · {provenance['name']}",
+                    "propagation",
+                    value=str(provenance["id"]),
+                )
+                if provenance
+                else None,
+                ui.p(
+                    f"Leaves present before propagation: {len(provenance_leaves)}. Their original measurements remain with the parent record."
+                )
+                if provenance_leaves
+                else None,
+                ui.div(
+                    *(
+                        route_button(
+                            f"Propagated · {row['name']}",
+                            "propagation",
+                            value=str(row["id"]),
+                        )
+                        for row in related
+                    )
+                ),
                 ui.tags.section(
                     ui.h2("Active leaves"),
                     ui.div(*active, class_="leaf-records")
@@ -1240,12 +1614,65 @@ def server(input, output, session):
                     "Reactivate plant" if plant["archived"] else "Archive plant",
                 ),
             )
+        grouped = {}
+        for item in plants():
+            name = species_name(item["species"])
+            grouped.setdefault(name.casefold(), (name, []))[1].append(item)
+        if not species_choice():
+            return ui.TagList(
+                ui.div(
+                    *(
+                        route_button(
+                            ui.TagList(
+                                ui.span(name, class_="leaf-record-title"),
+                                ui.span(
+                                    f"{len(items)} {'plant' if len(items) == 1 else 'plants'}",
+                                    class_="plant-phase",
+                                ),
+                            ),
+                            "species",
+                            value=key,
+                            class_="leaf-record",
+                            aria_label=f"Open species {name}",
+                        )
+                        for key, (name, items) in sorted(grouped.items())
+                    ),
+                    class_="leaf-records",
+                )
+                if grouped
+                else ui.p("Add a plant to start tracking its leaves."),
+                ui.tags.details(
+                    ui.tags.summary("Pots"),
+                    ui.div(
+                        *(
+                            route_button(
+                                f"{pot['name']} · {size_text(pot)}",
+                                "pot",
+                                value=str(pot["id"]),
+                            )
+                            for pot in data["pots"]
+                        )
+                    ),
+                )
+                if data["pots"]
+                else None,
+            )
         covers = photos.latest(owner) if config.auth_url else {}
         by_plant = {}
         for leaf in owned_leaves():
             by_plant.setdefault(leaf["plant_id"], []).append(leaf)
         cards = []
-        for item in plants():
+        specimens = grouped.get(species_choice(), ("", []))[1]
+        nickname_counts = {}
+        for item in specimens:
+            key = item["nickname"].casefold()
+            nickname_counts[key] = nickname_counts.get(key, 0) + 1
+        for item in specimens:
+            duplicate = nickname_counts[item["nickname"].casefold()] > 1
+            short_id = label_code("PLT", item["id"])[-5:]
+            card_name = (
+                f"{item['nickname']} · {short_id}" if duplicate else item["nickname"]
+            )
             active_count = sum(
                 row["status"] in {"expanding", "pre_emergence"}
                 for row in by_plant.get(item["id"], [])
@@ -1262,14 +1689,20 @@ def server(input, output, session):
                     ui.div(
                         ui.h3(
                             route_button(
-                                item["nickname"],
+                                card_name,
                                 "plant",
                                 value=str(item["id"]),
                                 class_="specimen-open",
-                                aria_label=f"Open {item['nickname']}",
+                                aria_label=f"Open {card_name}",
                             )
                         ),
-                        ui.p(ui.tags.em(item["species"]), class_="plant-species"),
+                        ui.p(item["variegation"], class_="plant-species"),
+                        ui.p(
+                            pot_map[occupancy[item["id"]]]["name"]
+                            if occupancy.get(item["id"])
+                            else "No pot assigned",
+                            class_="plant-species",
+                        ),
                         ui.p(
                             "Archived"
                             if item["archived"]
@@ -1293,7 +1726,7 @@ def server(input, output, session):
         def operation(owner):
             row = service.create_plant(
                 owner,
-                species=input.species(),
+                species=species_name(input.species()),
                 nickname=input.nickname(),
                 common_name=input.common_name(),
                 cultivar=input.cultivar(),
@@ -1302,11 +1735,37 @@ def server(input, output, session):
                 if input.acquired()
                 else None,
                 medium=input.plant_medium(),
+                variegation=input.plant_variegation(),
+                nursery_label=input.nursery_label(),
+                pot_setup=pot_values(input, "setup", today())
+                if "setup_pot" in input and input.setup_pot()
+                else None,
             )
             plant_choice.set(str(row["id"]))
+            species_choice.set(species_name(row["species"]).casefold())
+            pot_choice.set("")
             leaf_choice.set("")
 
-        action(operation, "Plant added")
+        action(operation, "Plant added. Its label is ready to print.")
+
+    @reactive.effect
+    @reactive.event(input.save_plant_identity)
+    def save_plant_identity():
+        def operation(owner):
+            scientific = species_name(input.edit_species())
+            collection_records.identify(
+                owner,
+                selected_plant(),
+                scientific=scientific,
+                nickname=input.edit_nickname(),
+                common_name=input.edit_common(),
+                cultivar=input.edit_cultivar(),
+                variegation=input.edit_variegation(),
+                nursery_label=input.edit_nursery(),
+            )
+            species_choice.set(scientific.casefold())
+
+        action(operation, "Plant identification updated.")
 
     @reactive.effect
     @reactive.event(input.archive)

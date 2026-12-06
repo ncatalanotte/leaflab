@@ -58,6 +58,9 @@ def test_mobile_journal(page):
     page.get_by_role("button", name="Start leaf", exact=True).click()
     expect(page.locator("#notice")).to_contain_text("Leaf started")
     page.get_by_role("button", name="All plants", exact=True).click()
+    page.get_by_role(
+        "button", name="Open species Anthurium browser test", exact=True
+    ).click()
     page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
     expect(page.get_by_role("heading", name="Active leaves")).to_be_visible()
     page.get_by_role("button", name="Open Leaf 1", exact=True).click()
@@ -108,6 +111,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
+    page.locator("[data-journal-route=species]").first.click()
     page.get_by_role("button", name="Open North window", exact=True).click()
     page.get_by_role("button", name="Open Leaf 3", exact=True).click()
     open_details(page, "Retry or choose a future target")
@@ -205,3 +209,59 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     denied = page.request.get(export_url)
     assert denied.status == 401
     engine.dispose()
+
+
+def test_printable_label_roundtrips_through_collection_lookup(page):
+    url = os.environ.get("LEAFLAB_TEST_APP_URL")
+    if not url:
+        pytest.skip("Set LEAFLAB_TEST_APP_URL to the isolated loopback app")
+    page.goto(url)
+    page.get_by_label("Email").fill("213be940-e02a-4cad-89ab-8e34a25321b4")
+    page.get_by_label("Password").fill("leaflab-test")
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Plant", exact=True).click()
+    name = f"Barcode {uuid4().hex[:8]}"
+    page.get_by_label("Scientific name", exact=True).fill("Alocasia macrorrhizos")
+    page.get_by_label("Common name", exact=True).fill("Giant taro")
+    page.get_by_label("Nickname", exact=True).fill(name)
+    page.get_by_label("Pot", exact=True).select_option("new")
+    page.get_by_label("Pot label", exact=True).fill("Test shared pot")
+    page.get_by_label("Pot diameter", exact=True).fill("6")
+    page.get_by_role("button", name="Add plant", exact=True).click()
+    expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    page.get_by_text("Print / Reprint label", exact=True).click()
+    label = page.locator(".print-label")
+    expect(label.locator("strong")).to_have_text("Alocasia macrorrhizos")
+    expect(label.locator("em")).to_have_text("Giant taro")
+    expect(label.locator("svg rect").first).to_be_attached()
+    code = label.locator(".label-code").inner_text()
+    assert (
+        label.locator("svg").evaluate("""async svg => {
+        const source = new XMLSerializer().serializeToString(svg);
+        const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source);
+        const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+        return (await reader.decodeFromImageUrl(url)).getText();
+    }""")
+        == code
+    )
+    page.get_by_role("button", name="All plants", exact=True).click()
+    page.get_by_text("Scan label", exact=True).click()
+    page.get_by_label("Printed label ID").fill(code)
+    page.get_by_role("button", name="Open label", exact=True).click()
+    expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    expect(page.locator(".label-code")).to_have_text(code)
+    page.get_by_role("tab", name="Propagation", exact=True).click()
+    page.get_by_text("Start propagation", exact=True).click()
+    page.get_by_label("Propagation label", exact=True).fill("Synthetic corm batch")
+    page.get_by_label("Quantity", exact=True).fill("2")
+    page.get_by_role("button", name="Save propagation", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Synthetic corm batch", exact=True)
+    ).to_be_visible()
+    page.get_by_text("Split an individual from this batch", exact=True).click()
+    page.get_by_role("button", name="Create individual", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Synthetic corm batch 1", exact=True)
+    ).to_be_visible()
+    expect(page.locator("#propagation_view .label-code")).to_contain_text("PRO-")

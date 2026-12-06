@@ -46,6 +46,9 @@ with psycopg.connect(url.render_as_string(hide_password=False)) as conn:
         )
         cursor.execute("REVOKE INSERT ON leaflab.species FROM leaflab_runtime")
         cursor.execute(
+            "GRANT UPDATE (stage,separated_on,rooted_on,first_leaf_on,resulting_plant_id) ON leaflab.propagation TO leaflab_runtime"
+        )
+        cursor.execute(
             "GRANT EXECUTE ON FUNCTION leaflab.withdraw_field(uuid), leaflab.field_results(text,text,text) TO leaflab_runtime"
         )
         cursor.execute(

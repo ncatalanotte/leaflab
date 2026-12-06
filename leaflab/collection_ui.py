@@ -1,0 +1,481 @@
+from shiny import reactive, render, ui
+
+from .collection_records import (
+    METHODS,
+    POSITIONS,
+    ROOTS,
+    STAGES,
+    VARIEGATION,
+    label_code,
+    optional_date,
+    size_text,
+    species_name,
+)
+from .domain import DomainError
+
+
+def pot_inputs(prefix, choices, *, unlink=False):
+    return ui.TagList(
+        ui.input_select(
+            f"{prefix}_pot",
+            "Pot",
+            {"": "No pot" if unlink else "Assign later", "new": "New pot", **choices},
+        ),
+        ui.panel_conditional(
+            f"input.{prefix}_pot === 'new'",
+            ui.input_text(f"{prefix}_pot_name", "Pot label"),
+            ui.input_text(f"{prefix}_diameter", "Pot diameter"),
+            ui.input_text(f"{prefix}_depth", "Pot depth (optional)"),
+            ui.input_select(f"{prefix}_size_unit", "Pot size unit", ["in", "cm"]),
+            ui.input_text(f"{prefix}_medium", "Pot substrate (optional)"),
+        ),
+    )
+
+
+def pot_values(input, prefix, today):
+    def value(suffix):
+        return input[f"{prefix}_{suffix}"]()
+
+    selection = value("pot")
+    return {
+        "selection": selection,
+        "on": today,
+        "dimensions": {
+            "name": value("pot_name"),
+            "diameter": value("diameter"),
+            "depth": value("depth"),
+            "unit": value("size_unit"),
+            "medium": value("medium"),
+        }
+        if selection == "new"
+        else None,
+    }
+
+
+def label_preview(prefix, record, scientific, common, lines):
+    code = label_code(prefix, record["id"])
+    common = (common or "").strip()
+    return ui.tags.details(
+        ui.tags.summary("Print / Reprint label"),
+        ui.div(
+            ui.div(
+                ui.tags.strong(scientific, class_="label-scientific"),
+                ui.tags.em(common, class_="label-common")
+                if common and common.casefold() != scientific.casefold()
+                else None,
+                *(ui.span(line, class_="label-line") for line in lines if line),
+                ui.Tag(
+                    "svg",
+                    {
+                        "data-barcode": code,
+                        "role": "img",
+                        "aria-label": f"Barcode {code}",
+                    },
+                ),
+                ui.tags.code(code, class_="label-code"),
+                class_="print-label",
+            ),
+            ui.tags.label(
+                "Label width ",
+                ui.tags.select(
+                    *(
+                        ui.tags.option(
+                            f"{width} mm", value=str(width), selected=width == 62
+                        )
+                        for width in (38, 50, 62, 76)
+                    ),
+                    data_label_width="",
+                    class_="form-select",
+                ),
+            ),
+            ui.tags.button(
+                "Print label", type="button", class_="btn primary", data_print_label=""
+            ),
+            class_="label-preview",
+        ),
+    )
+
+
+def scanner_panel():
+    return ui.tags.details(
+        ui.tags.summary("Scan label"),
+        ui.tags.button("Use camera", type="button", class_="btn", data_label_camera=""),
+        ui.tags.button("Stop camera", type="button", class_="btn", data_label_stop=""),
+        ui.tags.video(id="label-video", playsinline=True, muted=True, hidden=True),
+        ui.tags.p(id="label-camera-feedback", role="status"),
+        ui.input_text("manual_label", "Printed label ID", placeholder="PLT-…"),
+        ui.input_action_button("open_label", "Open label"),
+        id="label-scanner",
+    )
+
+
+def propagation_panel():
+    return ui.nav_panel("Propagation", ui.output_ui("propagation_view"))
+
+
+def options(items, label):
+    return {str(row["id"]): label(row) for row in items}
+
+
+def record_for(items, key):
+    return next((row for row in items if str(row["id"]) == key), None)
+
+
+def register(
+    input,
+    output,
+    signed_in,
+    identity,
+    index,
+    records,
+    plants,
+    selected_plant,
+    plant_choice,
+    leaf_choice,
+    species_choice,
+    pot_choice,
+    prop_choice,
+    route_button,
+    action,
+    notice,
+    today,
+    service,
+):
+    def pots():
+        return options(index()["pots"], lambda row: f"{row['name']} · {size_text(row)}")
+
+    @output
+    @render.ui
+    def setup_pot_form():
+        return pot_inputs("setup", pots()) if signed_in() else None
+
+    def resolve(raw):
+        match = records.resolve(identity.owner(), raw)
+        if not match:
+            notice("That label was not found in your collection.")
+            return
+        prefix, row = match
+        if prefix == "PRO" and row["resulting_plant_id"]:
+            prefix = "PLT"
+            row = {"id": row["resulting_plant_id"]}
+        if prefix == "POT":
+            occupancy = index()["occupancy"]
+            occupants = [
+                plant
+                for plant in plants()
+                if occupancy.get(plant["id"]) == row["id"] and not plant["archived"]
+            ]
+            if len(occupants) == 1:
+                prefix, row = "PLT", occupants[0]
+        if prefix == "PLT":
+            plant_choice.set(str(row["id"]))
+            leaf_choice.set("")
+            pot_choice.set("")
+            ui.update_navset("navigation", selected="Collection")
+        elif prefix == "POT":
+            plant_choice.set("")
+            leaf_choice.set("")
+            pot_choice.set(str(row["id"]))
+            ui.update_navset("navigation", selected="Collection")
+        else:
+            prop_choice.set(str(row["id"]))
+            ui.update_navset("navigation", selected="Propagation")
+        notice("Label opened.")
+
+    @reactive.effect
+    @reactive.event(input.camera_label)
+    def scanned():
+        if signed_in():
+            resolve(input.camera_label())
+
+    @reactive.effect
+    @reactive.event(input.open_label)
+    def typed():
+        if signed_in():
+            resolve(input.manual_label())
+
+    @reactive.effect
+    @reactive.event(input.save_pot_move)
+    def move():
+        action(
+            lambda owner: records.move(
+                owner,
+                selected_plant(),
+                **pot_values(
+                    input, "move", optional_date(input.move_date()) or today()
+                ),
+            ),
+            "Pot move recorded.",
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_pot_event)
+    def pot_event():
+        action(
+            lambda owner: records.add_pot_event(
+                owner,
+                pot_choice(),
+                optional_date(input.pot_event_date()) or today(),
+                input.pot_event_kind(),
+                input.pot_event_notes(),
+            ),
+            "Pot event recorded.",
+        )
+
+    @output
+    @render.ui
+    def propagation_view():
+        if not signed_in():
+            return None
+        data = index()
+        rows = data["propagation"]
+        selected = record_for(rows, prop_choice())
+        people = options(plants(), lambda row: row["nickname"])
+        if not selected:
+            return ui.TagList(
+                ui.h1("Propagation"),
+                ui.tags.details(
+                    ui.tags.summary("Start propagation"),
+                    ui.input_text("prop_name", "Propagation label"),
+                    ui.input_select(
+                        "prop_parent",
+                        "Parent plant",
+                        {"": "Unknown or external", **people},
+                        selected=selected_plant(),
+                    ),
+                    ui.input_text(
+                        "prop_species", "Scientific name if parent is unknown"
+                    ),
+                    ui.input_text("prop_common", "Common name (optional)"),
+                    ui.input_select("prop_method", "Method", METHODS),
+                    ui.input_numeric("prop_quantity", "Quantity", 1, min=1, max=500),
+                    ui.input_date("prop_start", "Started or collected", value=today()),
+                    ui.input_select(
+                        "prop_pot", "Container", {"": "Unassigned", **pots()}
+                    ),
+                    ui.panel_conditional(
+                        "input.prop_method === 'Cutting'",
+                        ui.input_select("prop_position", "Cut position", POSITIONS),
+                        ui.input_select(
+                            "prop_layer", "Air-layered", ["Unknown", "No", "Yes"]
+                        ),
+                        ui.input_select("prop_roots", "Roots when separated", ROOTS),
+                    ),
+                    ui.input_select("prop_stage", "Stage", STAGES),
+                    ui.output_ui("inherited_choices"),
+                    ui.input_text_area("prop_notes", "Notes"),
+                    ui.input_action_button(
+                        "prop_create", "Save propagation", class_="primary"
+                    ),
+                ),
+                ui.div(
+                    *(
+                        route_button(
+                            ui.TagList(
+                                ui.span(row["name"], class_="leaf-record-title"),
+                                ui.span(row["method"], class_="plant-phase"),
+                                ui.span(
+                                    f"{row['quantity']} · {row['stage']}",
+                                    class_="leaf-record-date",
+                                ),
+                            ),
+                            "propagation",
+                            value=str(row["id"]),
+                            class_="leaf-record",
+                        )
+                        for row in rows
+                    ),
+                    class_="leaf-records",
+                ),
+            )
+        attributes = [
+            selected["method"],
+            selected["position"],
+            "Air-layered"
+            if selected["air_layered"]
+            else "Not air-layered"
+            if selected["air_layered"] is False
+            else None,
+            selected["root_state"],
+            f"Started {selected['started_on']:%b %d, %Y}",
+        ]
+        parent = record_for(plants(), str(selected["parent_plant_id"]))
+        batch = record_for(rows, str(selected["batch_id"]))
+        children = [row for row in rows if row["batch_id"] == selected["id"]]
+        return ui.TagList(
+            route_button("All propagation", "propagation"),
+            ui.h1(selected["name"]),
+            ui.p(ui.tags.em(selected["species"])),
+            ui.p(" · ".join(str(value) for value in attributes if value)),
+            route_button(
+                f"Parent · {parent['nickname']}", "plant", value=str(parent["id"])
+            )
+            if parent
+            else None,
+            route_button(
+                f"Batch · {batch['name']}", "propagation", value=str(batch["id"])
+            )
+            if batch
+            else None,
+            label_preview(
+                "PRO",
+                selected,
+                species_name(selected["species"]),
+                selected["common_name"],
+                [
+                    selected["name"],
+                    " · ".join(value for value in attributes if value),
+                    f"Parent {label_code('PLT', parent['id'])} · {parent['nickname']}"
+                    if parent
+                    else None,
+                    f"Separated {selected['separated_on']:%b %d, %Y}"
+                    if selected["separated_on"]
+                    else None,
+                ],
+            ),
+            ui.tags.details(
+                ui.tags.summary("Update propagation"),
+                ui.input_select(
+                    "prop_update_stage", "Stage", STAGES, selected=selected["stage"]
+                ),
+                ui.input_text(
+                    "prop_separated",
+                    "Separated on (YYYY-MM-DD)",
+                    value=str(selected["separated_on"] or ""),
+                ),
+                ui.input_text(
+                    "prop_rooted",
+                    "Roots first seen (YYYY-MM-DD)",
+                    value=str(selected["rooted_on"] or ""),
+                ),
+                ui.input_text(
+                    "prop_first_leaf",
+                    "First new leaf (YYYY-MM-DD)",
+                    value=str(selected["first_leaf_on"] or ""),
+                ),
+                ui.input_action_button("prop_update", "Save milestones"),
+            )
+            if not selected["resulting_plant_id"]
+            else None,
+            ui.tags.details(
+                ui.tags.summary("Split an individual from this batch"),
+                ui.input_text(
+                    "split_name",
+                    "Individual label",
+                    value=f"{selected['name']} {len(children) + 1}",
+                ),
+                ui.input_action_button("split_prop", "Create individual"),
+            )
+            if selected["quantity"] > len(children) and selected["quantity"] > 1
+            else None,
+            ui.div(
+                *(
+                    route_button(row["name"], "propagation", value=str(row["id"]))
+                    for row in children
+                )
+            ),
+            route_button(
+                "Open plant journal", "plant", value=str(selected["resulting_plant_id"])
+            )
+            if selected["resulting_plant_id"]
+            else ui.tags.details(
+                ui.tags.summary("Start plant journal"),
+                ui.input_text("promote_name", "Plant label", value=selected["name"]),
+                ui.input_select("promote_variegation", "Variegation", VARIEGATION),
+                ui.input_action_button("promote_prop", "Start plant journal"),
+            )
+            if selected["quantity"] == 1
+            and selected["stage"] not in {"Failed", "Lost", "Air layer attached"}
+            and not (selected["position"] == "Rooted base" and parent)
+            else None,
+            ui.p(selected["notes"]) if selected["notes"] else None,
+        )
+
+    @output
+    @render.ui
+    def inherited_choices():
+        if not signed_in() or "prop_parent" not in input or not input.prop_parent():
+            return None
+        leaves = service.leaves(identity.owner(), input.prop_parent())
+        return ui.input_selectize(
+            "prop_inherited",
+            "Leaves present at separation",
+            options(leaves, lambda row: f"Leaf {row['number']}"),
+            multiple=True,
+        )
+
+    @reactive.effect
+    @reactive.event(input.prop_create)
+    def create():
+        def operation(owner):
+            amount = input.prop_quantity()
+            if amount is None or amount != int(amount):
+                raise DomainError("Enter a whole quantity.")
+            cutting = input.prop_method() == "Cutting"
+            row = records.create_propagation(
+                owner,
+                method=input.prop_method(),
+                name=input.prop_name(),
+                scientific=input.prop_species(),
+                common_name=input.prop_common(),
+                quantity=int(amount),
+                on=optional_date(input.prop_start()) or today(),
+                parent=input.prop_parent(),
+                pot=input.prop_pot(),
+                stage=input.prop_stage(),
+                notes=input.prop_notes(),
+                position=input.prop_position() if cutting else None,
+                air_layered={"Yes": True, "No": False}.get(input.prop_layer())
+                if cutting
+                else None,
+                root_state=input.prop_roots() if cutting else None,
+                inherited=input.prop_inherited()
+                if input.prop_parent() and "prop_inherited" in input
+                else (),
+            )
+            prop_choice.set(str(row["id"]))
+
+        action(operation, "Propagation saved. Its label is ready to print.")
+
+    @reactive.effect
+    @reactive.event(input.prop_update)
+    def update():
+        action(
+            lambda owner: records.update_propagation(
+                owner,
+                prop_choice(),
+                input.prop_update_stage(),
+                optional_date(input.prop_separated()),
+                optional_date(input.prop_rooted()),
+                optional_date(input.prop_first_leaf()),
+            ),
+            "Propagation updated.",
+        )
+
+    @reactive.effect
+    @reactive.event(input.split_prop)
+    def split():
+        def operation(owner):
+            row = records.split(owner, prop_choice(), input.split_name(), today())
+            prop_choice.set(str(row["id"]))
+
+        action(operation, "Individual created. Its label is ready to print.")
+
+    @reactive.effect
+    @reactive.event(input.promote_prop)
+    def promote():
+        def operation(owner):
+            key = records.promote(
+                owner,
+                prop_choice(),
+                input.promote_name(),
+                input.promote_variegation(),
+                today(),
+            )
+            plant_choice.set(str(key))
+            leaf_choice.set("")
+            species_choice.set("")
+            pot_choice.set("")
+            ui.update_navset("navigation", selected="Collection")
+
+        action(operation, "Plant journal started. The propagation barcode still works.")

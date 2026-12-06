@@ -29,6 +29,11 @@ TABLES = (
     "photos",
     "research_choices",
     "field_entries",
+    "pots",
+    "pot_moves",
+    "pot_events",
+    "propagation",
+    "propagation_leaves",
 )
 DAY = timedelta(days=1)
 
@@ -57,7 +62,7 @@ class Service:
                 conn, owner, "plants", "ORDER BY archived,nickname,created_at"
             )
 
-    def create_plant(self, owner, *, species, nickname, **fields):
+    def create_plant(self, owner, *, species, nickname, pot_setup=None, **fields):
         if not species.strip() or not nickname.strip():
             raise DomainError("Enter both scientific name and nickname")
         with transaction(self.engine, owner) as conn:
@@ -66,7 +71,7 @@ class Service:
                 "SELECT id FROM leaflab.species WHERE lower(scientific_name)=lower(:name)",
                 name=species.strip(),
             )
-            return insert(
+            plant = insert(
                 conn,
                 "plants",
                 owner_id=owner.id,
@@ -75,6 +80,11 @@ class Service:
                 nickname=nickname.strip(),
                 **fields,
             )
+            if pot_setup:
+                from .collection_records import assign_pot
+
+                assign_pot(conn, owner, plant["id"], **pot_setup)
+            return plant
 
     def archive_plant(self, owner, plant, archived=True):
         with transaction(self.engine, owner) as conn:

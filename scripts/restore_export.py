@@ -15,7 +15,16 @@ from leaflab.service import TABLES, json_data
 
 
 def restore_export(engine, owner, exported):
-    optional = {"photos", "research_choices", "field_entries"}
+    optional = {
+        "photos",
+        "research_choices",
+        "field_entries",
+        "pots",
+        "pot_moves",
+        "pot_events",
+        "propagation",
+        "propagation_leaves",
+    }
     if exported.get("schema_version") != 1 or set(exported) | optional != {
         *TABLES,
         "schema_version",
@@ -40,7 +49,11 @@ def restore_export(engine, owner, exported):
                     records,
                     key=lambda row: (row["created_at"], bool(row["supersedes"])),
                 )
+            if table == "propagation":
+                records = sorted(records, key=lambda row: row["created_at"])
             for record in records:
+                if table == "plants":
+                    record = {"variegation": "Unknown", "nursery_label": None, **record}
                 if table == "photos":
                     record = {"captured_at": None, **record}
                 if set(record) != columns or UUID(str(record["owner_id"])) != owner.id:

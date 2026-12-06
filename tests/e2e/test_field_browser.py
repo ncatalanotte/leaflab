@@ -33,6 +33,9 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
+    page.get_by_role(
+        "button", name="Open species Anthurium synthetic", exact=True
+    ).click()
     page.get_by_role("button", name=f"Open {name}", exact=True).click()
     page.get_by_role("button", name="Open Leaf 1", exact=True).click()
     page.get_by_role("tab", name="Field Lab").click()

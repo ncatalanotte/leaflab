@@ -39,3 +39,23 @@ leaf with a known emergence date is started or its readings change. The historic
 estimate needs three qualifying cycles from the same plant and is distinct from
 the existing Dashboard growth model. Existing leaves acquire Field Lab evidence
 when next measured. Owner exports preserve these snapshots.
+
+### Species, pots, propagation and labels
+
+Collection groups plants by scientific name. Plant identification can be corrected
+from the plant record. Plants can share a pot, and moving one keeps its plant and
+leaf records intact. Existing plants have unassigned pots until their locations
+are recorded. Pot events are recorded once on the pot record.
+
+Propagation handles corms, cuttings, divisions and seedlings. A batch keeps its
+original quantity as individuals are split out. Promoting an individual keeps
+its propagation barcode as an entry point to its plant journal. Existing parent
+leaves can be linked as provenance without rewriting archived forecasts. Use
+the existing cross journal for pollinations.
+
+Code 128 labels encode owner-scoped record IDs. Open **Print / Reprint label**
+on a plant, pot or propagation record. Choose a width, then select the matching
+label stock in the printer dialog. The collection's **Scan label** control uses
+the rear camera when available. Printed codes also work via manual entry.
+The bundled ZXing and JsBarcode libraries keep barcode processing in the
+browser. Their license notices are in `www/vendor`.

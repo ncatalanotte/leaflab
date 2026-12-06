@@ -161,6 +161,26 @@ def blade_shape_picker(input_id, selected="standard"):
     )
 
 
+def fenestration_fields(prefix, leaf=None):
+    leaf = leaf or {}
+    return ui.TagList(
+        ui.p(
+            "With the attachment at the top and tip pointing down, count enclosed holes "
+            "on each side. Leave unknown counts blank. Enter 0 for a side with no holes."
+        ),
+        *(
+            ui.input_text(
+                f"{prefix}_fenestrations_{side}",
+                f"{side.title()} fenestrations",
+                value=""
+                if (value := leaf.get(f"fenestrations_{side}")) is None
+                else str(value),
+            )
+            for side in ("left", "right")
+        ),
+    )
+
+
 def new_leaf_outline_picker():
     return ui.TagList(
         ui.input_select(
@@ -234,6 +254,17 @@ def new_leaf_outline_picker():
                     type="button",
                     class_="btn",
                     data_edit_outline="",
+                    hidden=True,
+                ),
+                ui.tags.div(
+                    ui.tags.p(data_fenestration_hint="", role="status"),
+                    ui.tags.button(
+                        "Use suggested counts",
+                        type="button",
+                        class_="btn",
+                        data_use_fenestrations="",
+                    ),
+                    data_fenestration_suggestion="",
                     hidden=True,
                 ),
                 data_leaf_outline="",
@@ -905,6 +936,11 @@ def server(input, output, session):
                             "initial_unit", "Emergence measurement unit", ["in", "cm"]
                         ),
                         new_leaf_outline_picker(),
+                        ui.tags.details(
+                            ui.tags.summary("Fenestration counts"),
+                            fenestration_fields("new"),
+                            id="new_fenestration_fields",
+                        ),
                         ui.input_text_area("leaf_notes", "Context notes"),
                         ui.input_checkbox(
                             "simultaneous", "Allow another actively expanding leaf"
@@ -917,6 +953,10 @@ def server(input, output, session):
                     ),
                     ui.tags.details(
                         ui.tags.summary("Log a hardened leaf"),
+                        ui.tags.details(
+                            ui.tags.summary("Fenestration counts"),
+                            fenestration_fields("historical"),
+                        ),
                         ui.input_checkbox("historical_removed", "Leaf was removed"),
                         ui.panel_conditional(
                             "input.historical_removed",
@@ -2329,6 +2369,8 @@ def server(input, output, session):
                 status=status,
                 blade_shape=outline if outline != "inherit" else None,
                 blade_trace=json_data(trace) if trace is not None else None,
+                fenestrations_left=input.new_fenestrations_left(),
+                fenestrations_right=input.new_fenestrations_right(),
                 notes=input.leaf_notes(),
                 override=input.simultaneous(),
             )
@@ -2350,6 +2392,8 @@ def server(input, output, session):
             "Leaf started. If the forecast is unavailable, retry from Dashboard.",
         ):
             ui.update_select("new_leaf_outline", selected="inherit")
+            ui.update_text("new_fenestrations_left", value="")
+            ui.update_text("new_fenestrations_right", value="")
             await session.send_custom_message("leaflab.closeLeafForm", {})
 
     @reactive.effect
@@ -2368,6 +2412,8 @@ def server(input, output, session):
                 stable_at=journal_date(input.historical_stable()),
                 hardened_at=journal_date(input.historical_hardened()),
                 notes=input.historical_notes(),
+                fenestrations_left=input.historical_fenestrations_left(),
+                fenestrations_right=input.historical_fenestrations_right(),
             )
             fingerprint = (target_plant, input.historical_form(), *values.values())
             previous, request_id = historical_request.get()
@@ -2386,7 +2432,15 @@ def server(input, output, session):
         )
         if action(operation, notice):
             ui.update_checkbox("historical_removed", value=False)
-            for name in ("length", "width", "emergence", "stable", "hardened"):
+            for name in (
+                "length",
+                "width",
+                "emergence",
+                "stable",
+                "hardened",
+                "fenestrations_left",
+                "fenestrations_right",
+            ):
                 ui.update_text(f"historical_{name}", value="")
             ui.update_text_area("historical_notes", value="")
             await session.send_custom_message("leaflab.closeHistoricalForm", {})
@@ -3006,6 +3060,30 @@ def server(input, output, session):
         if len(options) > 1:
             return ui.input_select("archive_forecast", "Forecast snapshot", options)
 
+    @reactive.effect
+    @reactive.event(input.save_fenestration_counts)
+    def save_fenestration_counts():
+        action(
+            lambda owner: service.set_leaf_fenestrations(
+                owner,
+                selected_leaf(),
+                left=input.edit_fenestrations_left(),
+                right=input.edit_fenestrations_right(),
+            ),
+            "Fenestration counts saved.",
+        )
+
+    def fenestration_control(leaf):
+        left, right = (
+            leaf[key] if leaf[key] is not None else "—"
+            for key in ("fenestrations_left", "fenestrations_right")
+        )
+        return ui.tags.details(
+            ui.tags.summary(f"Fenestration counts · Left {left} · Right {right}"),
+            fenestration_fields("edit", leaf),
+            ui.input_action_button("save_fenestration_counts", "Save counts"),
+        )
+
     def cut_off_control(leaf):
         cut_off = leaf["cut_off"]
         return ui.tags.details(
@@ -3114,6 +3192,7 @@ def server(input, output, session):
                 )
                 if not leaf["cut_off"] or leaf["final"] is not None
                 else None,
+                fenestration_control(leaf),
                 cut_off_control(leaf),
                 class_="historical-leaf-dashboard",
             ), None
@@ -3347,6 +3426,7 @@ def server(input, output, session):
                 ),
                 class_="headlines",
             ),
+            fenestration_control(leaf),
             cut_off_control(leaf),
         )
         metrics_view = ui.TagList(

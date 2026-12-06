@@ -546,10 +546,26 @@ def test_paint_variegated_monstera_trace(page):
     canvas = page.locator("[data-leaf-outline] canvas")
     expect(canvas).to_be_visible()
     mode = page.get_by_label("Trace tool")
-    for tool, y in (("paint", 50), ("paint", 67), ("attachment", 45), ("tip", 72)):
+    size = page.get_by_label("Brush size")
+    size.fill("32")
+    mode.select_option("paint")
+    canvas.click(position={"x": 60, "y": 60})
+    size.fill("3")
+    mode.select_option("erase")
+    for x, y in ((48, 58), (72, 58), (72, 74)):
+        canvas.click(position={"x": x, "y": y})
+    for tool, y in (("attachment", 30), ("tip", 90)):
         mode.select_option(tool)
         canvas.click(position={"x": 60, "y": y})
     page.get_by_role("button", name="Confirm outline").click()
+    expect(page.locator("[data-fenestration-hint]")).to_contain_text(
+        "1 left and 2 right"
+    )
+    page.get_by_role("button", name="Use suggested counts").click()
+    expect(page.locator("#new_fenestrations_left")).to_have_value("1")
+    expect(page.locator("#new_fenestrations_right")).to_have_value("2")
+    page.locator("#new_fenestrations_left").fill("0")
+    size.fill("10")
     brushes = page.get_by_label("Variegation brush")
     expect(brushes).to_be_visible()
     canvas.click(position={"x": 60, "y": 47})
@@ -567,3 +583,14 @@ def test_paint_variegated_monstera_trace(page):
     )
     expect(card.locator('path[data-variegation="solid"]')).to_be_visible()
     expect(card.locator('path[data-variegation="speckled"]')).to_be_visible()
+    card.get_by_role("button", name="Open Leaf 1, photo outline", exact=True).click()
+    counts = page.locator("summary").get_by_text(
+        "Fenestration counts · Left 0 · Right 2", exact=True
+    )
+    counts.click()
+    page.locator("#edit_fenestrations_right").fill("")
+    page.get_by_role("button", name="Save counts").click()
+    expect(page.locator("#notice")).to_have_text("Fenestration counts saved.")
+    expect(
+        page.get_by_text("Fenestration counts · Left 0 · Right —", exact=True)
+    ).to_be_visible()

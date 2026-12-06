@@ -20,6 +20,45 @@ function loadModel() {
   return loader;
 }
 
+// Background connected to the image boundary is exterior, including open edge splits.
+function fenestrationSuggestion(mask, width, height, attachment, tip) {
+  const visited = new Uint8Array(mask.length);
+  const queue = new Int32Array(mask.length);
+  const counts = {left: 0, right: 0, uncertain: 0};
+  const [ax, ay] = attachment;
+  const dx = tip[0] - ax, dy = tip[1] - ay;
+  const axisLength = Math.hypot(dx, dy);
+  if (axisLength < 1) return null;
+  const minimumArea = Math.max(6, Math.round(6 * (Math.max(width, height) / 256) ** 2));
+  for (let index = 0; index < mask.length; index++) {
+    if (mask[index] || visited[index]) continue;
+    let end = 1, exterior = false, offset = 0;
+    queue[0] = index;
+    visited[index] = 1;
+    for (let start = 0; start < end; start++) {
+      const pixel = queue[start];
+      const x = pixel % width, y = Math.floor(pixel / width);
+      exterior ||= x === 0 || x === width - 1 || y === 0 || y === height - 1;
+      offset += dy * (x + .5 - ax) - dx * (y + .5 - ay);
+      // Match the four-connected blade mask with eight-connected background.
+      for (let j = Math.max(0, y - 1); j <= Math.min(height - 1, y + 1); j++) {
+        for (let i = Math.max(0, x - 1); i <= Math.min(width - 1, x + 1); i++) {
+          const neighbor = j * width + i;
+          if (!mask[neighbor] && !visited[neighbor]) {
+            visited[neighbor] = 1;
+            queue[end++] = neighbor;
+          }
+        }
+      }
+    }
+    if (!exterior && end >= minimumArea) {
+      const distance = offset / (end * axisLength);
+      counts[Math.abs(distance) < 2 ? "uncertain" : distance < 0 ? "left" : "right"]++;
+    }
+  }
+  return counts;
+}
+
 function initialize(editor) {
   const canvas = editor.querySelector("canvas");
   const context = canvas.getContext("2d");
@@ -40,7 +79,27 @@ function initialize(editor) {
   const paintMode = paintTools.querySelector("select");
   const edit = editor.querySelector("[data-edit-outline]");
   const modeLabel = editor.querySelector('label[for="leaf-outline-tool"]');
+  const suggestion = editor.querySelector("[data-fenestration-suggestion]");
+  const hint = editor.querySelector("[data-fenestration-hint]");
+  let suggestedCounts;
   let painted, previousPoint;
+
+  function hideSuggestion() {
+    suggestion.hidden = true;
+    suggestedCounts = null;
+  }
+
+  editor.querySelector("[data-use-fenestrations]").addEventListener("click", () => {
+    if (!suggestedCounts) return;
+    const fields = document.getElementById("new_fenestration_fields");
+    fields.open = true;
+    for (const side of ["left", "right"]) {
+      const field = fields.querySelector(`#new_fenestrations_${side}`);
+      field.value = suggestedCounts[side];
+      field.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    fields.querySelector("input").focus();
+  });
   let image, mask, raw, embedding, attachment, tip, prompts, generation = 0, drawing = false, busy = false;
 
   function clearConfirmation() {
@@ -88,6 +147,7 @@ function initialize(editor) {
 
   function clear() {
     generation++;
+    hideSuggestion();
     image = mask = raw = embedding = attachment = tip = null;
     painted = previousPoint = null;
     paintMode.value = "solid";
@@ -206,6 +266,7 @@ function initialize(editor) {
   canvas.addEventListener("pointerdown", event => {
     if (!image || busy || drawing) return;
     clearConfirmation();
+    if (!painted) hideSuggestion();
     const point = position(event);
     if (painted || mode.value === "paint" || mode.value === "erase") {
       drawing = true;
@@ -229,6 +290,7 @@ function initialize(editor) {
   });
   edit.addEventListener("click", () => {
     painted = null;
+    hideSuggestion();
     clearConfirmation();
     status.textContent = "Review the outline and confirm it again to repaint variegation.";
     render();
@@ -236,6 +298,15 @@ function initialize(editor) {
   reset.addEventListener("click", clear);
   confirm.addEventListener("click", () => {
     if (!mask || !attachment || !tip || busy) return;
+    if (!painted) {
+      suggestedCounts = fenestrationSuggestion(mask, canvas.width, canvas.height, attachment, tip);
+      if (suggestedCounts) {
+        const {left, right, uncertain} = suggestedCounts;
+        hint.textContent = `Trace suggests ${left} left and ${right} right. Review against your photo before saving.`;
+        if (uncertain) hint.textContent += ` Check ${uncertain} near the midrib and assign by hand.`;
+        suggestion.hidden = false;
+      }
+    }
     if (variegationColor && !painted) {
       painted = new Uint8Array(mask.length);
       status.textContent = "Paint the variegated areas with Solid or Speckled. Confirm with no paint if this leaf is all green.";

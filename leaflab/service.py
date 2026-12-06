@@ -124,6 +124,22 @@ class Service:
                 raise DomainError("Select a leaf")
             return item
 
+    def set_leaf_fenestrations(self, owner, leaf, *, left, right):
+        with transaction(self.engine, owner) as conn:
+            item = one(
+                conn,
+                """UPDATE leaflab.leaves
+                SET fenestrations_left=:left, fenestrations_right=:right
+                WHERE owner_id=:o AND id=:l RETURNING *""",
+                left=fenestration_count(left),
+                right=fenestration_count(right),
+                o=owner.id,
+                l=leaf,
+            )
+            if not item:
+                raise DomainError("Select a leaf")
+            return item
+
     def start_leaf(
         self,
         owner,
@@ -138,6 +154,8 @@ class Service:
         status="expanding",
         override=False,
         request_id=None,
+        fenestrations_left=None,
+        fenestrations_right=None,
         **fields,
     ):
         with transaction(self.engine, owner) as conn:
@@ -180,6 +198,8 @@ class Service:
                 emergence=emergence,
                 precision=precision,
                 medium=parent["medium"],
+                fenestrations_left=fenestration_count(fenestrations_left),
+                fenestrations_right=fenestration_count(fenestrations_right),
                 **ids,
                 **fields,
             )
@@ -241,6 +261,8 @@ class Service:
         hardened_at=None,
         notes=None,
         request_id=None,
+        fenestrations_left=None,
+        fenestrations_right=None,
     ):
         if not cut_off and quality not in {"observed", "approximate"}:
             raise DomainError("Choose the quality of the final dimensions.")
@@ -265,6 +287,8 @@ class Service:
             precision="date only",
             notes=notes or None,
             request_id=request_id,
+            fenestrations_left=fenestrations_left,
+            fenestrations_right=fenestrations_right,
             reference_eligible=False,
             eligibility_reason="Removed leaf without dimensions."
             if cut_off
@@ -1203,6 +1227,17 @@ def open_model(filename="model.py"):
     from pathlib import Path
 
     return Path(__file__).with_name(filename).read_bytes()
+
+
+def fenestration_count(value):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    digits = str(value).strip()
+    if not digits.isascii() or not digits.isdecimal() or len(digits) > 4:
+        raise DomainError(
+            "Enter a whole fenestration count from 0 to 9999, or leave it blank."
+        )
+    return int(digits)
 
 
 def export_csv(records):

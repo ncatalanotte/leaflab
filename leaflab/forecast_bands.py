@@ -3,11 +3,13 @@
 from math import exp, isfinite, log1p
 from statistics import NormalDist, median
 
+from .width import measured_widths
+
 MASS = (10, 15, 25, 25, 15, 10)
 QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
 
 
-def forecast_bands(dashboard):
+def forecast_bands(dashboard, *, width=False):
     """Use a lognormal distribution on future gain, conditional on no further damage."""
     damaged = dashboard["damaged_measurements"]
     if damaged:
@@ -21,9 +23,18 @@ def forecast_bands(dashboard):
         projection = dashboard["current"] or {}
         actual = dashboard["actual"]
 
+    field = "width_in" if width else "length_in"
+    if width:
+        if damaged:
+            return None
+        actual = measured_widths(actual)
+        fit = (
+            (dashboard.get("run") or {}).get("diagnostics", {}).get("width_projection")
+        )
+        projection = {"endpoint": fit["final"]} if fit else {}
     if not actual or projection.get("endpoint") is None:
         return None
-    latest = float(actual[-1]["length_in"])
+    latest = float(actual[-1][field])
     endpoint = float(projection["endpoint"])
     gain = endpoint - latest
     if not isfinite(gain) or gain <= 0:
@@ -33,7 +44,7 @@ def forecast_bands(dashboard):
     # preserves uncertainty about the model and unobserved environmental changes.
     recent = actual[-7:]
     rates = [
-        max(0.0, (float(b["length_in"]) - float(a["length_in"])) / days)
+        max(0.0, (float(b[field]) - float(a[field])) / days)
         for a, b in zip(recent, recent[1:])
         if (days := (b["observed_at"] - a["observed_at"]).total_seconds() / 86400)
         >= 0.25

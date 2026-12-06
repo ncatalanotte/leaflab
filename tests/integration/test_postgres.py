@@ -83,8 +83,31 @@ def test_import_revision_immutability_and_forecasts(service):
     assert service.save_measurement(owner, leaf, **payload)["id"] == replacement["id"]
     assert replacement["supersedes"] == observation["id"]
     assert service.get_dashboard(owner, leaf)["current"] is None
+    for reading in service.get_active_measurements(owner, leaf)[-3:]:
+        service.save_measurement(
+            owner,
+            leaf,
+            observed_at=reading["observed_at"],
+            original="",
+            unit="in",
+            width="2",
+            replace=True,
+            request_id=uuid4(),
+        )
     second = service.run_forecast(owner, leaf, "America/Denver")
     assert second["id"] != first["id"]
+    assert (
+        service.get_dashboard(owner, leaf)["run"]["diagnostics"]["width_projection"][
+            "pairs"
+        ]
+        == 3
+    )
+    assert (
+        service.get_dashboard(owner, leaf, str(first["id"]))["run"]["diagnostics"][
+            "width_projection"
+        ]
+        is None
+    )
     after = service.export_owner_data(owner)
     assert all(row in after["forecasts"] for row in before["forecasts"])
     assert all(row in after["model_runs"] for row in before["model_runs"])
@@ -313,6 +336,7 @@ def test_benchmarks_only_publish_after_ten_consented_growers(service):
                     stable_at=start + timedelta(days=3),
                     status="hardened",
                     final=5 + number,
+                    width=2 + number if number < 9 else None,
                 )
                 for day in range(3):
                     insert(
@@ -349,6 +373,17 @@ def test_benchmarks_only_publish_after_ten_consented_growers(service):
             )
             refresh(conn)
             assert tuple(conn.execute(query).one()) == (10, 10, 9.5)
+            width_stats = text(
+                "SELECT width_growers, width_median FROM leaflab.species_benchmarks "
+                "WHERE species='Anthurium veitchii'"
+            )
+            assert tuple(conn.execute(width_stats).one()) == (None, None)
+            conn.execute(
+                text("UPDATE leaflab.leaves SET width=11 WHERE owner_id=:o AND id=:l"),
+                {"o": owner, "l": leaf["id"]},
+            )
+            refresh(conn)
+            assert tuple(conn.execute(width_stats).one()) == (10, 6.5)
             tx.rollback()
     engine.dispose()
 
@@ -405,3 +440,71 @@ def test_tip_damage_keeps_reading_and_freezes_intact_forecasts(service):
         == later["id"]
     )
     assert service.run_forecast(owner, leaf_id, "UTC") is None
+
+
+def test_width_units_and_width_only_corrections_preserve_length_and_damage(service):
+    owner = Owner(uuid4())
+    plant = service.create_plant(
+        owner, species="Anthurium synthetic", nickname="Measured blade"
+    )
+    now = datetime.now(UTC)
+    start = now - timedelta(days=2)
+    leaf = service.start_leaf(
+        owner,
+        plant["id"],
+        emergence=start,
+        initial="10.16",
+        initial_width="5.08",
+        initial_unit="cm",
+    )
+    assert service.get_active_measurements(owner, leaf["id"])[0]["width_in"] == 2
+    at = now - timedelta(days=1)
+    marked = service.save_measurement(
+        owner,
+        leaf["id"],
+        observed_at=at,
+        original="3.5",
+        unit="in",
+        blade_state="tip broken",
+        notes="Tip damage",
+        request_id=uuid4(),
+    )
+    corrected = service.save_measurement(
+        owner,
+        leaf["id"],
+        observed_at=at,
+        original="",
+        unit="cm",
+        width="7.62",
+        replace=True,
+        request_id=uuid4(),
+    )
+    assert corrected["supersedes"] == marked["id"]
+    assert corrected["length_in"] == marked["length_in"]
+    assert corrected["width_in"] == 3
+    assert corrected["width_original"] == "7.62"
+    assert corrected["width_unit"] == "cm"
+    assert corrected["blade_state"] == "tip broken"
+    assert corrected["notes"] == "Tip damage"
+    clear = service.save_measurement(
+        owner,
+        leaf["id"],
+        observed_at=at,
+        original="",
+        unit="in",
+        clear_width=True,
+        replace=True,
+        request_id=uuid4(),
+    )
+    assert clear["width_in"] is None
+    assert clear["width_original"] is None
+    final = service.complete_leaf(
+        owner,
+        leaf["id"],
+        status="length_stable",
+        final="3.75",
+        width="8.89",
+        width_unit="cm",
+        at=now,
+    )
+    assert final["width"] == 3.5

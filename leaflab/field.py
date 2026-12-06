@@ -12,7 +12,11 @@ DAY = timedelta(days=1)
 MILESTONES = ("Cataphyll opening", "First unfurling", "Color shift", "Hardening")
 LOSSES = ("Aborted", "Damaged", "Stalled")
 SETUPS = ("Cabinet", "Greenhouse", "Room", "Grow tent", "Other")
-TRIAL_OUTCOMES = {"length": "Final length (in)", "duration": "Days to stable length"}
+TRIAL_OUTCOMES = {
+    "length": "Final length (in)",
+    "width": "Final width (in)",
+    "duration": "Days to stable length",
+}
 STUDY = "hardening-days-v1"
 
 
@@ -233,9 +237,13 @@ class Field:
                 attributes=json_data(values),
             )
 
-    def contribute(self, owner, leaf, kind, group, setup):
+    def contribute(self, owner, leaf, kind, group, setup, metric="length"):
         if kind not in {"cohort", "matchup", "study"} or setup not in SETUPS:
             raise DomainError("Choose a contribution type and growing setup.")
+        if metric not in {"length", "width"} or (
+            kind == "study" and metric != "length"
+        ):
+            raise DomainError("Choose a supported comparison metric.")
         from .service import json_data
 
         with transaction(self.engine, owner) as conn:
@@ -282,7 +290,11 @@ class Field:
                             "Enter a scientific name under 150 characters."
                         )
                     group = f"{species}|{size_band(float(item['final']))}"
-                value = float(item["final"])
+                if metric == "width":
+                    if item["width"] is None:
+                        raise DomainError("Record a final width before contributing.")
+                    group = f"{group}|width"
+                value = float(item["width"] if metric == "width" else item["final"])
             if not 0 < value <= (730 if kind == "study" else 100):
                 raise DomainError(
                     "Check the recorded dates or length before contributing."
@@ -296,7 +308,9 @@ class Field:
                 p=item["plant_id"],
                 l=item["id"],
                 k=kind,
-                a=json_data({"group": group, "setup": setup, "value": value}),
+                a=json_data(
+                    {"group": group, "setup": setup, "value": value, "metric": metric}
+                ),
             )
 
     def results(self, owner, kind, group, setup):

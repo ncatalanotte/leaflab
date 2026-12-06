@@ -49,6 +49,7 @@ from leaflab.model import curve, metrics
 from leaflab.model_v2 import VERSION as FORECAST_VERSION
 from leaflab.photos import Photos
 from leaflab.presentation import (
+    blade_width_plot,
     comparison_curves,
     comparison_plot,
     date,
@@ -65,6 +66,7 @@ from leaflab.presentation import (
 from leaflab.scoring import assessment
 from leaflab.service import DAY, TABLES, Service, export_csv, json_data
 from leaflab.specimen_plate import plate
+from leaflab.width import measured_widths
 
 config = Config.load()
 service = Service(engine_for(config.database))
@@ -606,7 +608,11 @@ def server(input, output, session):
                             "Initial stage",
                             ["expanding", "pre_emergence"],
                         ),
-                        ui.input_text("initial", "Emergence length (in)"),
+                        ui.input_text("initial", "Emergence length"),
+                        ui.input_text("initial_width", "Emergence width (optional)"),
+                        ui.input_select(
+                            "initial_unit", "Emergence measurement unit", ["in", "cm"]
+                        ),
                         ui.input_text_area("leaf_notes", "Context notes"),
                         ui.input_checkbox(
                             "simultaneous", "Allow another actively expanding leaf"
@@ -693,6 +699,16 @@ def server(input, output, session):
                         class_="analysis-panel residual-panel",
                     ),
                     ui.output_ui("growth_metrics"),
+                    ui.tags.section(
+                        ui.h2("Blade width"),
+                        ui.output_ui("width_summary"),
+                        ui.div(
+                            id="width_growth",
+                            class_="leaf-chart",
+                            aria_label="Blade width growth",
+                        ),
+                        class_="analysis-panel width-panel",
+                    ),
                     ui.output_ui("photo_progression") if config.auth_url else None,
                     ui.output_ui("conditions_history"),
                     ui.output_ui("details"),
@@ -711,7 +727,7 @@ def server(input, output, session):
                     ),
                     ui.input_checkbox(
                         "compare_relative",
-                        "Express growth relative to emergence length",
+                        "Express growth relative to emergence size",
                     ),
                     ui.output_ui("comparison_notes"),
                     ui.div(
@@ -723,6 +739,19 @@ def server(input, output, session):
                         ui.tags.section(
                             ui.h2("Growth velocity"),
                             ui.div(id="compare_velocity", class_="leaf-chart"),
+                            class_="analysis-panel",
+                        ),
+                        class_="chart-grid",
+                    ),
+                    ui.div(
+                        ui.tags.section(
+                            ui.h2("Width"),
+                            ui.div(id="compare_width", class_="leaf-chart"),
+                            class_="analysis-panel",
+                        ),
+                        ui.tags.section(
+                            ui.h2("Width velocity"),
+                            ui.div(id="compare_width_velocity", class_="leaf-chart"),
                             class_="analysis-panel",
                         ),
                         class_="chart-grid",
@@ -969,7 +998,13 @@ def server(input, output, session):
                                 f"{item['nickname']} · Leaf {item['number']}"
                             ),
                             ui.p(
-                                f"Last reading {fmt(item['last_length'], ' in')} · {date(item['last_at'], zone())}"
+                                f"Last reading {fmt(item['last_length'], ' in')}"
+                                + (
+                                    f" × {fmt(item['last_width'], ' in')}"
+                                    if item["last_width"]
+                                    else ""
+                                )
+                                + f" · {date(item['last_at'], zone())}"
                                 if item["last_at"]
                                 else "No measurements yet"
                             ),
@@ -1036,7 +1071,7 @@ def server(input, output, session):
             (
                 f"{items[key]['nickname']} · Leaf {items[key]['number']}",
                 items[key],
-                split_at_damage(service.get_active_measurements(owner, key))[0],
+                service.get_active_measurements(owner, key),
             )
             for key in selected
             if key in items
@@ -1050,10 +1085,24 @@ def server(input, output, session):
         series = comparison_data()
         relative = bool(input.compare_relative())
         charts = {
-            name: json.loads(comparison_plot(series, relative, velocity).to_json())
-            for name, velocity in (
-                ("compare_length", False),
-                ("compare_velocity", True),
+            name: json.loads(
+                comparison_plot(
+                    series
+                    if width
+                    else [
+                        (label, leaf, split_at_damage(readings)[0])
+                        for label, leaf, readings in series
+                    ],
+                    relative,
+                    velocity,
+                    width=width,
+                ).to_json()
+            )
+            for name, velocity, width in (
+                ("compare_length", False, False),
+                ("compare_velocity", True, False),
+                ("compare_width", False, True),
+                ("compare_width_velocity", True, True),
             )
         }
         await session.send_custom_message("leaflab.compare", {"charts": charts})
@@ -1081,6 +1130,13 @@ def server(input, output, session):
                 notes.append(
                     f"{label} needs a day-zero measurement for relative growth."
                 )
+            widths = measured_widths(measurements)
+            if (
+                input.compare_relative()
+                and widths
+                and widths[0]["observed_at"] != leaf["emergence"]
+            ):
+                notes.append(f"{label} needs a day-zero width for relative width.")
         return ui.p(" ".join(notes), class_="analysis-note") if notes else None
 
     @render.ui
@@ -1100,7 +1156,7 @@ def server(input, output, session):
         return ui.tags.section(
             ui.h2("Species benchmarks"),
             ui.p(
-                "Final length across opted-in, completed cycles. Each grower contributes one median per species.",
+                "Final dimensions across opted-in, completed cycles. Each grower contributes one median per species and dimension.",
                 class_="analysis-note",
             ),
             *(
@@ -1131,6 +1187,31 @@ def server(input, output, session):
                 )
                 for name in species
                 for info in [entries.get(name.lower())]
+            ),
+            *(
+                table(
+                    [
+                        "Species",
+                        "Width growers",
+                        "Leaves",
+                        "Median width (in)",
+                        "Middle 50% (in)",
+                    ],
+                    [
+                        (
+                            row["species"],
+                            row["width_growers"],
+                            row["width_leaves"],
+                            fmt(row["width_median"]),
+                            f"{fmt(row['width_p25'])}–{fmt(row['width_p75'])}",
+                        )
+                    ],
+                )
+                if row["width_growers"]
+                else ui.p(
+                    f"{row['species']} · Width benchmark needs 10 opted-in growers with recorded final widths."
+                )
+                for row in entries.values()
             ),
             *(
                 ui.p(
@@ -1188,6 +1269,9 @@ def server(input, output, session):
                         ui.tags.strong(f"{day}{timing} {date(at, zone())}"),
                         ui.span(f"Linked length {fmt(item['length_in'], ' in')}")
                         if item["length_in"] is not None
+                        else None,
+                        ui.span(f"Linked width {fmt(item['width_in'], ' in')}")
+                        if item["width_in"] is not None
                         else None,
                         ui.span(item["caption"]) if item["caption"] else None,
                     ),
@@ -1630,6 +1714,12 @@ def server(input, output, session):
                     if counts[item["nickname"].casefold()] > 1
                     else item["nickname"]
                 )
+                active_readings = readings_by_plant.get(key, [])
+                active_dashboards = {
+                    row["number"]: service.get_dashboard(owner, row["id"])
+                    for row in active_readings
+                    if row["last_length"]
+                }
                 cards.append(
                     ui.tags.article(
                         ui.div(
@@ -1662,14 +1752,15 @@ def server(input, output, session):
                                 else None,
                                 plate(
                                     plant_leaves,
-                                    readings_by_plant.get(key, []),
+                                    active_readings,
                                     card_name,
                                     {
-                                        row["number"]: forecast_bands(
-                                            service.get_dashboard(owner, row["id"])
-                                        )
-                                        for row in readings_by_plant.get(key, [])
-                                        if row["last_length"]
+                                        number: forecast_bands(data)
+                                        for number, data in active_dashboards.items()
+                                    },
+                                    {
+                                        number: forecast_bands(data, width=True)
+                                        for number, data in active_dashboards.items()
                                     },
                                 ),
                                 class_="specimen-visuals" if key in covers else "",
@@ -1794,6 +1885,8 @@ def server(input, output, session):
                 selected_plant(),
                 emergence=emergence,
                 initial=input.initial(),
+                initial_width=input.initial_width(),
+                initial_unit=input.initial_unit(),
                 precision=input.emergence_precision(),
                 status=input.new_leaf_status(),
                 notes=input.leaf_notes(),
@@ -1864,6 +1957,9 @@ def server(input, output, session):
             route_button("Back to leaf dashboard", "leaf", value=str(selected["id"])),
             ui.div(
                 ui.input_text("length", "Blade length", placeholder="6 1/4"),
+                ui.input_text(
+                    "observation_width", "Blade width (optional)", placeholder="3 1/2"
+                ),
                 ui.input_select(
                     "unit",
                     "Unit",
@@ -1871,6 +1967,10 @@ def server(input, output, session):
                     selected=profile().get("preferred_unit", "in"),
                 ),
                 class_="form-row",
+            ),
+            ui.p(
+                "Measure across the widest part of the blade. Use the same unit for length and width.",
+                class_="analysis-note",
             ),
             datetime_field(
                 "observed", "Observed local date and time", local_now(local_zone)
@@ -1886,7 +1986,7 @@ def server(input, output, session):
                     "precision", "Time precision", ["exact", "approximate", "date only"]
                 ),
                 ui.input_select(
-                    "quality", "Length quality", ["observed", "approximate"]
+                    "quality", "Measurement quality", ["observed", "approximate"]
                 ),
                 ui.input_select(
                     "blade",
@@ -1896,6 +1996,12 @@ def server(input, output, session):
                 ui.input_text_area("measurement_notes", "Notes"),
                 ui.input_checkbox(
                     "replace", "Replace the observation at this timestamp"
+                ),
+                ui.p(
+                    "To add width to an existing reading, enter its timestamp, select Replace, and leave length blank."
+                ),
+                ui.input_checkbox(
+                    "clear_width", "Remove width from the observation being replaced"
                 ),
                 ui.input_checkbox(
                     "confirm", "Confirm large length or legitimate decrease"
@@ -1937,7 +2043,13 @@ def server(input, output, session):
                     "lifecycle_at", "Effective date and time", local_now(local_zone)
                 ),
                 ui.input_text("final", "Confirmed final length (in)"),
-                ui.input_text("width", "Final width (in)"),
+                ui.input_text("width", "Final blade width (optional)"),
+                ui.input_select(
+                    "final_width_unit",
+                    "Final width unit",
+                    ["in", "cm"],
+                    selected=profile().get("preferred_unit", "in"),
+                ),
                 ui.input_checkbox(
                     "stressed",
                     "Stressed or transition-affected",
@@ -1954,6 +2066,9 @@ def server(input, output, session):
                     value=selected["eligibility_reason"] or "",
                 ),
                 ui.input_action_button("complete", "Save lifecycle"),
+                ui.input_action_button("confirm_width", "Save final width only")
+                if selected["status"] in {"length_stable", "hardened"}
+                else None,
             ),
             care_form(local_zone, True),
         )
@@ -1969,6 +2084,8 @@ def server(input, output, session):
                 input.observed(), zone(), int(input.fold()) if input.fold() else None
             )
             original, unit = input.length(), input.unit()
+            width = input.observation_width() if not undo else None
+            clear_width = bool(input.clear_width()) and not undo
             if undo:
                 existing = next(
                     (
@@ -1991,6 +2108,8 @@ def server(input, output, session):
                 observed,
                 original,
                 unit,
+                width,
+                clear_width,
                 input.precision(),
                 input.quality(),
                 blade_state,
@@ -2007,6 +2126,8 @@ def server(input, output, session):
                 observed_at=observed,
                 original=original,
                 unit=unit,
+                width=width,
+                clear_width=clear_width,
                 request_id=request.get(),
                 precision=input.precision(),
                 quality=input.quality(),
@@ -2025,6 +2146,8 @@ def server(input, output, session):
             )
             return
         ui.update_text("length", value="")
+        ui.update_text("observation_width", value="")
+        ui.update_checkbox("clear_width", value=False)
         invalidate()
         try:
             rerun(owner)
@@ -2065,6 +2188,16 @@ def server(input, output, session):
         )
 
     @reactive.effect
+    @reactive.event(input.confirm_width)
+    def confirm_width():
+        action(
+            lambda owner: service.confirm_width(
+                owner, selected_leaf(), input.width(), input.final_width_unit()
+            ),
+            "Final width saved.",
+        )
+
+    @reactive.effect
     @reactive.event(input.complete)
     def complete():
         def operation(owner):
@@ -2074,6 +2207,7 @@ def server(input, output, session):
                 status=input.status(),
                 final=input.final(),
                 width=input.width(),
+                width_unit=input.final_width_unit(),
                 at=local_time(input.lifecycle_at(), zone()),
                 stressed=input.stressed(),
                 eligible=not input.exclude()
@@ -2663,6 +2797,7 @@ def server(input, output, session):
             ),
             "velocity": plot(data, local_zone, scenario, velocity=True, view=window),
             "residuals": residual_plot(data, mode),
+            "width_growth": blade_width_plot(data),
         }
         snapshot = (data["current"] or {}).get("id")
         for name, chart in charts.items():
@@ -2677,6 +2812,62 @@ def server(input, output, session):
                     name: json.loads(chart.to_json()) for name, chart in charts.items()
                 }
             },
+        )
+
+    @render.ui
+    def width_summary():
+        if not signed_in():
+            return None
+        data = dashboard_data()
+        if not data:
+            return None
+        widths = measured_widths(data["actual"] + data["damaged_measurements"])
+        latest = widths[-1] if widths else None
+        run = data["run"]
+        projection = run["diagnostics"].get("width_projection") if run else None
+        leaf = data["leaf"]
+        values = []
+        if latest:
+            values.extend(
+                [
+                    ("Latest measured width", fmt(latest["width_in"], " in")),
+                    (
+                        "Measured width / length",
+                        fmt(100 * latest["width_in"] / latest["length_in"], "%"),
+                    ),
+                ]
+            )
+        if len(widths) > 1:
+            days = (latest["observed_at"] - widths[-2]["observed_at"]) / DAY
+            if days > 0:
+                values.append(
+                    (
+                        "Latest width velocity",
+                        fmt(
+                            float(latest["width_in"] - widths[-2]["width_in"]) / days,
+                            " in/day",
+                            3,
+                        ),
+                    )
+                )
+        if leaf["width"] is not None and leaf["status"] in {
+            "length_stable",
+            "hardened",
+        }:
+            values.append(("Confirmed final width", fmt(leaf["width"], " in")))
+        if projection:
+            values.append(("Projected final width", fmt(projection["final"], " in")))
+            if projection["next"] is not None:
+                values.append(("Projected next width", fmt(projection["next"], " in")))
+        return ui.TagList(
+            table(["Width metric", "Value"], values) if values else None,
+            ui.p(
+                f"Projection uses {projection['pairs']} paired readings from this leaf."
+            )
+            if projection
+            else ui.p(
+                "Width forecasts require three paired readings and an intact length forecast. Width readings are retained after tip damage."
+            ),
         )
 
     @render.ui
@@ -2952,11 +3143,12 @@ def server(input, output, session):
             ui.tags.details(
                 ui.tags.summary("Damaged blade readings"),
                 table(
-                    ["Time", "Remaining length (in)", "Notes"],
+                    ["Time", "Remaining length (in)", "Width (in)", "Notes"],
                     [
                         [
                             date(row["observed_at"], zone(), row["precision"]),
                             fmt(float(row["length_in"])),
+                            fmt(row.get("width_in")),
                             row["notes"] or "—",
                         ]
                         for row in data["damaged_measurements"]
@@ -2971,7 +3163,8 @@ def server(input, output, session):
                     [
                         "Time",
                         "Day",
-                        "Inches",
+                        "Length (in)",
+                        "Width (in)",
                         "Gain",
                         "Hours",
                         "In/day",
@@ -2983,6 +3176,7 @@ def server(input, output, session):
                             date(row["observed_at"], zone(), row["precision"]),
                             fmt(metric["day"], digits=3),
                             fmt(metric["length"]),
+                            fmt(row.get("width_in")),
                             fmt(metric["gain"]),
                             fmt(metric["hours"]),
                             fmt(metric["rate"], digits=4),
@@ -3050,6 +3244,7 @@ def server(input, output, session):
                     date(leaf["emergence"], zone()),
                     fmt(initial),
                     fmt(final),
+                    fmt(leaf["width"]),
                     fmt(final / initial, "×") if final and initial else "—",
                     fmt(duration),
                     fmt(peak),
@@ -3137,6 +3332,30 @@ def server(input, output, session):
                     for row in data["history"]
                 ],
             ),
+            ui.h2("Final-width forecast performance"),
+            table(
+                ["Issued", "Projected width (in)", "Final width (in)", "Error (in)"],
+                [
+                    (
+                        date(row["issued_at"], zone()),
+                        fmt(fit["final"]),
+                        fmt(data["leaf"]["width"]),
+                        fmt(fit["final"] - float(data["leaf"]["width"])),
+                    )
+                    for row in data["width_history"]
+                    for fit in [row["projection"]]
+                    if data["leaf"]["width"] is not None
+                    and data["leaf"]["stable_at"]
+                    and row["issued_at"] < data["leaf"]["stable_at"]
+                    and (
+                        not data["damaged_measurements"]
+                        or data["damaged_measurements"][0]["observed_at"]
+                        > data["leaf"]["stable_at"]
+                    )
+                ],
+            )
+            if data["width_history"]
+            else ui.p("No archived width projections."),
             ui.h2("Leaf generations"),
             table(
                 [
@@ -3144,7 +3363,8 @@ def server(input, output, session):
                     "Stage",
                     "Emergence",
                     "Initial (in)",
-                    "Final (in)",
+                    "Final length (in)",
+                    "Final width (in)",
                     "Expansion",
                     "Duration (days)",
                     "Peak (in/day)",

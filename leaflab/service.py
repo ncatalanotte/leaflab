@@ -15,6 +15,7 @@ from .field import record_forecast
 from .model import Reference
 from .model_v2 import VERSION, forecast
 from .remaining import remaining_forecast
+from .width import width_projection
 
 TABLES = (
     "profiles",
@@ -108,6 +109,8 @@ class Service:
         *,
         emergence=None,
         initial=None,
+        initial_width=None,
+        initial_unit="in",
         precision="exact",
         status="expanding",
         override=False,
@@ -155,6 +158,8 @@ class Service:
                 **ids,
                 **fields,
             )
+            if initial_width and not initial:
+                raise DomainError("Enter an emergence length alongside the width.")
             if initial:
                 if status == "pre_emergence":
                     raise DomainError(
@@ -170,9 +175,14 @@ class Service:
                     owner_id=owner.id,
                     leaf_id=leaf["id"],
                     observed_at=emergence,
-                    length_in=inches(initial),
+                    length_in=inches(initial, initial_unit),
                     original=initial,
-                    unit="in",
+                    unit=initial_unit,
+                    width_in=inches(initial_width, initial_unit)
+                    if initial_width
+                    else None,
+                    width_original=initial_width or None,
+                    width_unit=initial_unit if initial_width else None,
                     precision=precision,
                     quality=precision,
                     request_id=leaf["id"],
@@ -213,6 +223,8 @@ class Service:
         original,
         unit,
         request_id,
+        width=None,
+        clear_width=False,
         precision="exact",
         quality="observed",
         blade_state=None,
@@ -222,7 +234,12 @@ class Service:
         revision=None,
         void=False,
     ):
-        length = inches(original, unit)
+        original = original.strip() if isinstance(original, str) else original
+        width = width.strip() if isinstance(width, str) else width
+        width_unit = unit if width else None
+        measurement_width = inches(width, width_unit) if width else None
+        if width and clear_width:
+            raise DomainError("Enter a width or clear the saved width, not both.")
         if not observed_at.tzinfo or observed_at > datetime.now(UTC):
             raise DomainError("Measurements require a timestamp at or before now")
         with transaction(self.engine, owner) as conn:
@@ -239,23 +256,6 @@ class Service:
                     "Correct emergence before saving an earlier observation"
                 )
             existing = self._active(conn, owner, leaf)
-            prior = next(
-                (row for row in reversed(existing) if row["observed_at"] < observed_at),
-                None,
-            )
-            if (
-                not confirm
-                and not void
-                and (
-                    length > 100
-                    or (
-                        prior
-                        and length < prior["length_in"]
-                        and blade_state != "tip broken"
-                    )
-                )
-            ):
-                raise DomainError("Confirm the unusual length or decrease to save")
             matched = next(
                 (row for row in existing if row["observed_at"] == observed_at), None
             )
@@ -270,6 +270,34 @@ class Service:
                 raise DomainError(
                     "An observation already exists at this time. Select replacement."
                 )
+            width_only = (
+                not original
+                and superseded
+                and (measurement_width is not None or clear_width)
+            )
+            if width_only:
+                original, unit = superseded["original"], superseded["unit"]
+                precision, quality = superseded["precision"], superseded["quality"]
+                blade_state, notes = superseded["blade_state"], superseded["notes"]
+            length = inches(original, unit)
+            prior = next(
+                (row for row in reversed(existing) if row["observed_at"] < observed_at),
+                None,
+            )
+            if (
+                not confirm
+                and not void
+                and not width_only
+                and (
+                    length > 100
+                    or (
+                        prior
+                        and length < prior["length_in"]
+                        and blade_state != "tip broken"
+                    )
+                )
+            ):
+                raise DomainError("Confirm the unusual length or decrease to save")
             if superseded:
                 conn.execute(
                     text(
@@ -292,6 +320,21 @@ class Service:
                 notes=notes,
                 request_id=request_id,
                 supersedes=superseded["id"] if superseded else None,
+                width_in=measurement_width
+                if width or clear_width
+                else superseded["width_in"]
+                if superseded
+                else None,
+                width_original=width
+                if width
+                else superseded["width_original"]
+                if superseded and not clear_width
+                else None,
+                width_unit=width_unit
+                if width
+                else superseded["width_unit"]
+                if superseded and not clear_width
+                else None,
                 voided=void,
             )
             intact, damaged = split_at_damage(self._active(conn, owner, leaf))
@@ -328,6 +371,7 @@ class Service:
         status,
         final=None,
         width=None,
+        width_unit="in",
         at=None,
         stressed=False,
         eligible=True,
@@ -367,7 +411,7 @@ class Service:
                 WHERE owner_id=:o AND id=:l RETURNING *""",
                 status=status,
                 final=inches(final) if final else None,
-                width=inches(width) if width else None,
+                width=inches(width, width_unit) if width else None,
                 stable=stable,
                 hard=hard,
                 stressed=stressed,
@@ -533,7 +577,7 @@ class Service:
             )
             serialized = json_data(snapshot)
             code_version = hashlib.sha256(
-                open_model() + open_model("model_v2.py")
+                open_model() + open_model("model_v2.py") + open_model("width.py")
             ).hexdigest()[:16]
             key = hashlib.sha256(
                 (VERSION + code_version + serialized).encode()
@@ -564,6 +608,10 @@ class Service:
                 days, lengths, (target - origin) / DAY, initial, ref, square, confirmed
             )
             points = values.pop("points")
+            if item["status"] != "length_stable":
+                values["width_projection"] = width_projection(
+                    actual, values["endpoint"], values["next_length"]
+                )
             run = insert(
                 conn,
                 "model_runs",
@@ -661,6 +709,23 @@ class Service:
             ],
         )
         return record
+
+    def confirm_width(self, owner, leaf, width, unit):
+        value = inches(width, unit)
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            if item["status"] not in {"length_stable", "hardened"}:
+                raise DomainError(
+                    "Confirm the leaf's length stability before recording final width."
+                )
+            return one(
+                conn,
+                """UPDATE leaflab.leaves SET width=:width
+                WHERE owner_id=:o AND id=:l RETURNING *""",
+                width=value,
+                o=owner.id,
+                l=item["id"],
+            )
 
     def score_forecasts(self, owner, leaf):
         from .scoring import aligned_prediction, matching_outcome
@@ -971,6 +1036,16 @@ class Service:
                 leaf=leaf_record,
                 actual=actual,
                 damaged_measurements=damaged,
+                width_history=[
+                    dict(issued_at=row["issued_at"], projection=fit)
+                    for row in history
+                    if row["kind"] == "official"
+                    and (
+                        fit := runs[row["run_id"]]["diagnostics"].get(
+                            "width_projection"
+                        )
+                    )
+                ],
                 pre_break=pre_break,
                 remaining_forecast=remaining,
                 history=history,
@@ -1001,6 +1076,9 @@ def decode_measurements(entries):
             **row,
             "observed_at": datetime.fromisoformat(row["observed_at"]),
             "length_in": Decimal(str(row["length_in"])),
+            "width_in": Decimal(str(row["width_in"]))
+            if row.get("width_in") is not None
+            else None,
         }
         for row in entries
     ]

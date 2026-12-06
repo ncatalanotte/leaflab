@@ -54,6 +54,13 @@ def restore_export(engine, owner, exported):
             for record in records:
                 if table == "plants":
                     record = {"variegation": "Unknown", "nursery_label": None, **record}
+                if table == "measurements":
+                    record = {
+                        "width_in": None,
+                        "width_original": None,
+                        "width_unit": None,
+                        **record,
+                    }
                 if table == "photos":
                     record = {"captured_at": None, **record}
                 if set(record) != columns or UUID(str(record["owner_id"])) != owner.id:

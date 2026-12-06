@@ -11,6 +11,7 @@ from .insights import condition_label
 from .model import metrics
 from .scoring import scored_measurements
 from .service import DAY
+from .width import measured_widths
 
 COLORS = {
     "official": "#6b527f",
@@ -453,25 +454,52 @@ def plot(
     return fig
 
 
-def comparison_plot(series, relative=False, velocity=False):
+def comparison_plot(series, relative=False, velocity=False, *, width=False):
+    dimension, field = ("Width", "width_in") if width else ("Length", "length_in")
     label = (
         ("Relative growth per day" if relative else "Inches per day")
         if velocity
-        else ("Length ÷ emergence length" if relative else "Blade length (in)")
+        else (
+            f"{dimension} ÷ emergence {dimension.lower()}"
+            if relative
+            else f"Blade {dimension.lower()} (in)"
+        )
     )
     fig = chart_frame(label, height=350)
     fig.update_layout(legend=dict(orientation="h", y=-0.23, font=dict(size=11)))
     for (name, leaf, measurements), color in zip(series, ("#276649", "#79598b")):
+        origin = leaf["emergence"] or (
+            measurements[0]["observed_at"] if measurements else None
+        )
+        if origin is None:
+            continue
+        measurements = measured_widths(measurements) if width else measurements
+        marker = (
+            width
+            and not velocity
+            and leaf.get("width") is not None
+            and leaf.get("stable_at")
+            and leaf["status"] in {"length_stable", "hardened"}
+        )
+        initial = float(measurements[0][field]) if measurements else None
+        if marker and (
+            not relative
+            or (measurements and measurements[0]["observed_at"] == leaf["emergence"])
+        ):
+            fig.add_scatter(
+                x=[(leaf["stable_at"] - origin) / DAY],
+                y=[float(leaf["width"]) / (initial if relative else 1)],
+                name=f"{name} · final width",
+                mode="markers",
+                marker={"symbol": "diamond", "color": color, "size": 10},
+            )
         if not measurements:
             continue
-        origin = leaf["emergence"] or measurements[0]["observed_at"]
-        initial = float(measurements[0]["length_in"])
         if relative and measurements[0]["observed_at"] != leaf["emergence"]:
             continue
         days = [(row["observed_at"] - origin) / DAY for row in measurements]
         lengths = [
-            float(row["length_in"]) / (initial if relative else 1)
-            for row in measurements
+            float(row[field]) / (initial if relative else 1) for row in measurements
         ]
         common = {"name": name, "line": {"color": color}, "marker": {"color": color}}
         if velocity:
@@ -489,7 +517,76 @@ def comparison_plot(series, relative=False, velocity=False):
                 y=lengths,
                 mode="lines+markers",
                 customdata=[row["precision"] for row in measurements],
-                hovertemplate="Day %{x:.3f}<br>Length %{y:.4f}<br>Timing: %{customdata}<extra>%{fullData.name}</extra>",
+                hovertemplate=f"Day %{{x:.3f}}<br>{dimension} %{{y:.4f}}<br>Timing: %{{customdata}}<extra>%{{fullData.name}}</extra>",
                 **common,
             )
+    return fig
+
+
+def blade_width_plot(data):
+    fig = chart_frame("Blade width (in)", height=310)
+    actual = data["actual"] + data["damaged_measurements"]
+    origin = data["leaf"]["emergence"] or (actual[0]["observed_at"] if actual else None)
+    if origin is None:
+        return fig
+    for readings, name, color in (
+        (data["actual"], "Measured width", "#276649"),
+        (data["damaged_measurements"], "Width after tip damage", "#966529"),
+    ):
+        points = measured_widths(readings)
+        if points:
+            fig.add_scatter(
+                x=[(row["observed_at"] - origin) / DAY for row in points],
+                y=[float(row["width_in"]) for row in points],
+                mode="lines+markers",
+                name=name,
+                line={"color": color},
+            )
+    leaf = data["leaf"]
+    if (
+        leaf["width"]
+        and leaf["stable_at"]
+        and leaf["status"] in {"length_stable", "hardened"}
+    ):
+        fig.add_scatter(
+            x=[(leaf["stable_at"] - origin) / DAY],
+            y=[float(leaf["width"])],
+            mode="markers",
+            name="Confirmed final width",
+            marker={"size": 10, "symbol": "diamond"},
+        )
+    elif (
+        data["current"]
+        and data["run"]
+        and (projection := data["run"]["diagnostics"].get("width_projection"))
+    ):
+        latest = measured_widths(actual)[-1]
+        current = data["current"]
+        days = [(latest["observed_at"] - origin) / DAY]
+        values = [float(latest["width_in"])]
+        if projection["next"] is not None and (
+            current["plateau"] is None
+            or (current["target"] - origin) / DAY < current["plateau"]
+        ):
+            days.append((current["target"] - origin) / DAY)
+            values.append(projection["next"])
+        if current["plateau"] is not None:
+            days.append(current["plateau"])
+            values.append(projection["final"])
+        fig.add_scatter(
+            x=days,
+            y=values,
+            mode="lines+markers",
+            name="Estimated width",
+            line={"color": "#79598b", "dash": "dash"},
+        )
+    if not fig.data:
+        fig.add_annotation(
+            x=0.5,
+            y=0.5,
+            xref="paper",
+            yref="paper",
+            text="Add a blade width measurement to start this chart.",
+            showarrow=False,
+        )
     return fig

@@ -305,8 +305,8 @@ def register(
             ]
         if kind in COMMUNITY:
             instructions = {
-                "cohort": "Create a batch code and share it privately with growers raising seedlings from the same cross. Each contributor shares the selected leaf’s final length and setup.",
-                "matchup": "Contribute final length to compare leaves in the same species and four-inch size bracket. Choose a setup filter after contributing.",
+                "cohort": "Create a batch code and share it privately with growers raising seedlings from the same cross. Each contributor chooses a whole-blade measurement and shares the growing setup.",
+                "matchup": "Contribute final length or width to compare leaves in the same species and four-inch length bracket. Choose a setup filter after contributing.",
                 "study": "Days from emergence to hardening. Record the first visible emergence and the first observation of a fully firm blade, then submit the finished cycle. Results summarize observed timing.",
             }
             controls = [ui.p(instructions[kind])]
@@ -327,6 +327,13 @@ def register(
                 controls.extend(
                     [
                         ui.input_select("field_setup", "Growing setup", SETUPS),
+                        ui.input_select(
+                            "field_metric",
+                            "Measurement to share",
+                            {"length": "Final length", "width": "Final width"},
+                        )
+                        if kind in {"cohort", "matchup"}
+                        else None,
                         ui.input_checkbox(
                             "field_publish",
                             "Share this leaf’s numeric result and setup in the aggregate.",
@@ -646,6 +653,9 @@ def register(
                 kind,
                 input.field_code() if kind == "cohort" else STUDY,
                 input.field_setup(),
+                metric=input.field_metric()
+                if kind in {"cohort", "matchup"}
+                else "length",
             )
 
         action(operation, "Contribution recorded.")
@@ -722,7 +732,10 @@ def register(
 
     def card_detail(leaf):
         days = duration(leaf, "stable_at")
-        return f"{float(leaf['final']):.2f} in" + (
+        width = (
+            f" × {float(leaf['width']):.2f}" if leaf.get("width") is not None else ""
+        )
+        return f"{float(leaf['final']):.2f}{width} in" + (
             f" · {days:.1f} days to stable" if days is not None else ""
         )
 
@@ -817,7 +830,7 @@ def register(
         data = service.get_dashboard(identity.owner(), leaf["id"])
         measurements = service.get_active_measurements(identity.owner(), leaf["id"])
         scores = data["scores"]
-        return measurements, scores
+        return measurements, scores, data["width_history"]
 
     @output
     @render.ui
@@ -1128,7 +1141,7 @@ def register(
                 else ui.p("Save a trace to compare blade shapes.")
             )
         if kind == "model" and leaf:
-            measurements, scores = model_rows(leaf)
+            measurements, scores, widths = model_rows(leaf)
             included = (
                 leaves
                 if input.field_incomplete()
@@ -1169,17 +1182,38 @@ def register(
                 ),
                 ui.h3("Current measurements"),
                 table(
-                    ["Observed", "Inches", "Quality"],
+                    ["Observed", "Length (in)", "Width (in)", "Quality"],
                     [
                         [
                             row["observed_at"].isoformat(),
                             float(row["length_in"]),
+                            row.get("width_in"),
                             row["quality"],
                         ]
                         for row in measurements
                     ],
                 ),
                 forecast_table(leaf, entries),
+                ui.h3("Archived width forecasts"),
+                table(
+                    [
+                        "Issued",
+                        "Next width (in)",
+                        "Final width (in)",
+                        "Paired readings",
+                    ],
+                    [
+                        [
+                            row["issued_at"].isoformat(),
+                            row["projection"]["next"],
+                            row["projection"]["final"],
+                            row["projection"]["pairs"],
+                        ]
+                        for row in widths
+                    ],
+                )
+                if widths
+                else ui.p("No archived width forecasts."),
                 ui.h3("Forecast errors"),
                 table(
                     ["Target", "Predicted", "Observed", "Signed error"],
@@ -1284,26 +1318,46 @@ def register(
         if kind == "model":
             if not leaf:
                 raise HTTPException(400, "Select a leaf")
-            measurements, scores = model_rows(leaf)
+            measurements, scores, widths = model_rows(leaf)
             from io import StringIO
 
             stream = StringIO(newline="")
             writer = csv.writer(stream)
             writer.writerow(
-                ["kind", "time", "length_in", "actual_in", "signed_error_in"]
+                [
+                    "kind",
+                    "time",
+                    "length_in",
+                    "width_in",
+                    "actual_in",
+                    "signed_error_in",
+                ]
             )
             writer.writerows(
                 (
                     "measurement",
                     row["observed_at"].isoformat(),
                     row["length_in"],
+                    row.get("width_in"),
                     "",
                     "",
                 )
                 for row in measurements
             )
             writer.writerows(
-                ("forecast_score", *row) for row in workbench_scores(scores)
+                ("forecast_score", time, predicted, "", observed, error)
+                for time, predicted, observed, error in workbench_scores(scores)
+            )
+            writer.writerows(
+                (
+                    "final_width_forecast",
+                    row["issued_at"].isoformat(),
+                    "",
+                    row["projection"]["final"],
+                    "",
+                    "",
+                )
+                for row in widths
             )
             return (stream.getvalue().encode(),)
 

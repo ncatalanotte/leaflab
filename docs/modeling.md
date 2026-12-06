@@ -51,3 +51,21 @@ conditional on no additional damage. The rates only include intervals of six
 hours or more. These estimates have not been calibrated against historical
 outcomes. The diagram caps the plotted top band at the 99th percentile for
 readability, while the upper band label remains open-ended.
+
+### Blade width
+
+Measure across the widest part of the blade. An observation can hold length and
+width in the same entry, retaining their original units. To backfill width,
+replace the reading at its timestamp and leave length blank. A replacement
+retains the existing width unless a new width or an explicit removal is supplied.
+Final width is recorded in the lifecycle form and does not infer a value from
+photos or old length readings.
+
+The Dashboard archives a provisional width projection with new intact length
+forecasts after at least three paired measurements. It uses the median
+width-to-length ratio from up to six recent pairs to estimate next and final
+width. Width observations remain visible after tip damage. The width projection
+does not extrapolate from the damaged blade's remaining length. Width bands are
+conditional model estimates based on recent width velocity and are not calibrated.
+Width benchmarks require at least ten distinct opted-in growers with recorded
+final widths. Personal and consented exports include recorded widths.

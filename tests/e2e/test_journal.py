@@ -54,7 +54,8 @@ def test_mobile_journal(page):
     expect(page.locator("#collection_plant")).to_be_hidden()
     old = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
     page.get_by_label("Emergence date and time").fill(old)
-    page.get_by_label("Emergence length (in)").fill("3.625")
+    page.get_by_label("Emergence length", exact=True).fill("3.625")
+    page.get_by_label("Emergence width (optional)", exact=True).fill("1.5")
     page.get_by_role("button", name="Start leaf", exact=True).click()
     expect(page.locator("#notice")).to_contain_text("Leaf started")
     page.get_by_role("button", name="All plants", exact=True).click()
@@ -67,6 +68,7 @@ def test_mobile_journal(page):
         "Leaf 1"
     )
     page.get_by_label("Blade length").fill("4.125")
+    page.get_by_label("Blade width (optional)", exact=True).fill("2.125")
     observed = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
     page.get_by_label("Observed local date and time").fill(observed)
     page.get_by_role("button", name="Save measurement").click()
@@ -76,6 +78,12 @@ def test_mobile_journal(page):
     ).to_be_visible()
     expect(page.locator(".current-reading .forecast-value")).to_have_text("4.12 in")
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
+    expect(page.locator("#width_growth.js-plotly-plot")).to_be_visible()
+    expect(page.locator("#width_summary")).to_contain_text("2.12 in")
+    open_details(page, "Observation log")
+    expect(
+        page.get_by_role("columnheader", name="Width (in)", exact=True)
+    ).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width": 1440, "height": 900})
     expect(

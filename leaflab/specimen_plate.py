@@ -27,7 +27,7 @@ def blade_rows(leaves, active):
                 (
                     leaf["number"],
                     float(reading["last_length"]),
-                    None,
+                    float(reading["last_width"]) if reading.get("last_width") else None,
                     "Expanding · remaining blade"
                     if reading.get("damaged")
                     else "Expanding",
@@ -65,7 +65,7 @@ def band_graph(bands, x, width, y):
     return parts, labels
 
 
-def plate(leaves, active, name, forecasts=None):
+def plate(leaves, active, name, forecasts=None, width_forecasts=None):
     rows = blade_rows(leaves, active)
     if not rows:
         return ui.p("Record a leaf length to see its blade here.", class_="plate-note")
@@ -176,6 +176,8 @@ def plate(leaves, active, name, forecasts=None):
                 else f"Leaf {number} · No forecast available"
             )
             legends.append((title, bands))
+        if expanding and (width_band := (width_forecasts or {}).get(number)):
+            legends.append((f"Leaf {number} · Final width (in)", width_band))
         x += lane
 
     ruler = next(

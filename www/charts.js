@@ -1,5 +1,5 @@
 (function () {
-  const ids = ["trajectory", "velocity", "residuals", "compare_length", "compare_velocity"];
+  const ids = ["trajectory", "velocity", "residuals", "compare_length", "compare_velocity", "width_growth", "compare_width", "compare_width_velocity"];
   let dashboardCharts = {};
   let comparisonCharts = {};
   let revision = 0;
@@ -52,7 +52,7 @@
       target.id === "dashboard" ||
       Array.from(addedNodes).some((node) =>
         node.nodeType === Node.ELEMENT_NODE &&
-        (ids.includes(node.id) || node.querySelector("#trajectory, #velocity, #residuals, #compare_length, #compare_velocity"))
+        (ids.includes(node.id) || node.querySelector(ids.map(id => `#${id}`).join(",")))
       )
     )) paint();
   }).observe(document.body, { childList: true, subtree: true });

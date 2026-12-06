@@ -24,7 +24,7 @@ def expanding_leaves(engine, owner, now=None):
         items = rows(
             conn,
             """SELECT l.id, l.plant_id, l.number, p.nickname,
-            latest.observed_at AS last_at, latest.length_in AS last_length,
+            latest.observed_at AS last_at, latest.length_in AS last_length, latest.width_in AS last_width,
             EXISTS (SELECT 1 FROM leaflab.measurements damage WHERE damage.owner_id=l.owner_id
                 AND damage.leaf_id=l.id AND damage.current AND NOT damage.voided
                 AND damage.blade_state='tip broken') AS damaged,
@@ -36,7 +36,7 @@ def expanding_leaves(engine, owner, now=None):
             FROM leaflab.leaves l JOIN leaflab.plants p
                 ON p.id=l.plant_id AND p.owner_id=l.owner_id
             LEFT JOIN LATERAL (
-                SELECT m.observed_at,m.length_in FROM leaflab.measurements m
+                SELECT m.observed_at,m.length_in,m.width_in FROM leaflab.measurements m
                 WHERE m.owner_id=l.owner_id AND m.leaf_id=l.id AND m.current AND NOT m.voided
                 ORDER BY m.observed_at DESC LIMIT 1
             ) latest ON true
@@ -104,7 +104,8 @@ def benchmarks(engine, species):
     with engine.connect() as conn:
         return rows(
             conn,
-            """SELECT species, leaves, growers, p25, median, p75, refreshed_at
+            """SELECT species, leaves, growers, p25, median, p75, refreshed_at,
+                   width_growers, width_leaves, width_p25, width_median, width_p75
             FROM leaflab.species_benchmarks WHERE lower(species)=lower(:species)""",
             species=species,
         )

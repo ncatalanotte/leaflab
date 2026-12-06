@@ -23,11 +23,13 @@ QUERY = text("""
     SELECT p.owner_id, p.id AS plant_id, l.id AS leaf_id,
            species.scientific_name AS species, l.status,
            EXTRACT(EPOCH FROM (m.observed_at - l.emergence))/86400 AS elapsed_days,
-           m.length_in,
+           m.length_in, m.width_in,
            CASE WHEN m.precision = 'exact' THEN 'exact' ELSE 'approximate' END AS time_quality,
            CASE WHEN m.quality = 'observed' THEN 'observed' ELSE 'approximate' END AS length_quality,
            CASE WHEN l.status IN ('length_stable', 'hardened') AND l.stable_at IS NOT NULL
-                THEN l.final END AS confirmed_final_in
+                THEN l.final END AS confirmed_final_in,
+           CASE WHEN l.status IN ('length_stable', 'hardened') AND l.stable_at IS NOT NULL
+                THEN l.width END AS final_width_in
     FROM latest c
     JOIN leaflab.plants p ON p.owner_id=c.owner_id
     JOIN leaflab.species species ON lower(species.scientific_name)=lower(p.species)
@@ -61,7 +63,13 @@ def export_rows(conn, key):
             row[label] = hmac.new(
                 key, label.encode() + raw, hashlib.sha256
             ).hexdigest()[:32]
-        for field in ("elapsed_days", "length_in", "confirmed_final_in"):
+        for field in (
+            "elapsed_days",
+            "length_in",
+            "width_in",
+            "confirmed_final_in",
+            "final_width_in",
+        ):
             if row[field] is not None:
                 row[field] = float(row[field])
         yield row

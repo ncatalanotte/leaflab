@@ -62,7 +62,7 @@ class Photos:
             return rows(
                 conn,
                 """SELECT p.id, p.caption, p.created_at, p.captured_at, p.leaf_id, p.measurement_id,
-                       m.length_in, m.observed_at, l.emergence, l.number
+                       m.length_in, m.width_in, m.observed_at, l.emergence, l.number
                 FROM leaflab.photos p
                 LEFT JOIN leaflab.leaves l ON l.owner_id=p.owner_id AND l.id=p.leaf_id
                 LEFT JOIN leaflab.measurements m ON m.owner_id=p.owner_id AND m.id=p.measurement_id

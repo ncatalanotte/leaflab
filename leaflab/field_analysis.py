@@ -30,11 +30,12 @@ def trial_points(trial, leaves, records):
             group = "Comparison plant"
         else:
             continue
-        value = (
-            (float(leaf["final"]) if leaf["final"] else None)
-            if specification["outcome"] == "length"
-            else duration(leaf, "stable_at")
-        )
+        outcome = specification["outcome"]
+        if outcome == "duration":
+            value = duration(leaf, "stable_at")
+        else:
+            size = leaf.get("width") if outcome == "width" else leaf["final"]
+            value = float(size) if size is not None else None
         if value is not None:
             changes = [
                 row["category"]

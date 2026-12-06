@@ -671,3 +671,16 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .plate-band-1, .plate-band-4 { fill: #749579; }
 .plate-band-2 { fill: #406c50; }
 .plate-band-3 { fill: #254e38; }
+
+.journal-form .form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(4.5rem, .38fr);
+  align-items: end;
+}
+.journal-form .form-row .shiny-input-container { min-width: 0; width: 100%; }
+@media (max-width: 490px) {
+  .journal-form .form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .65rem; }
+  .journal-form .form-row .shiny-input-container:last-child { grid-column: 1 / -1; width: min(100%, 7rem); }
+}
+.width-panel { margin-top: 1rem; }
+#dashboard:has(.dashboard-empty) ~ .width-panel { display: none; }

@@ -74,6 +74,43 @@ function initialize(editor) {
   const canvas = editor.querySelector("canvas");
   const context = canvas.getContext("2d");
   const saved = editor.dataset.savedTrace ? JSON.parse(editor.dataset.savedTrace) : null;
+  const view = editor.querySelector("[data-trace-view]");
+  const viewport = view.querySelector(".trace-viewport");
+  const zoomControl = view.querySelector("[data-trace-zoom]");
+  const zoomLabel = view.querySelector("[data-trace-zoom-label]");
+  const panButton = view.querySelector("[data-trace-pan]");
+  const previewButton = view.querySelector("[data-trace-preview]");
+  let outlineOnly = false, panning = false, panStart;
+
+  function setPan(enabled) {
+    panning = enabled;
+    viewport.classList.toggle("trace-panning", enabled);
+    panButton.setAttribute("aria-pressed", String(enabled));
+  }
+
+  function setPreview(enabled) {
+    outlineOnly = enabled;
+    if (!previewButton) return;
+    previewButton.setAttribute("aria-pressed", String(enabled));
+    previewButton.textContent = enabled ? "Show photo" : "Only show outline";
+  }
+
+  zoomControl.addEventListener("input", () => {
+    const {clientWidth, clientHeight, scrollLeft, scrollTop} = viewport;
+    const before = canvas.getBoundingClientRect();
+    const x = (scrollLeft + clientWidth / 2) / before.width;
+    const y = (scrollTop + clientHeight / 2) / before.height;
+    viewport.style.setProperty("--trace-zoom", Number(zoomControl.value) / 100);
+    zoomLabel.value = `${zoomControl.value}%`;
+    const after = canvas.getBoundingClientRect();
+    viewport.scrollLeft = x * after.width - clientWidth / 2;
+    viewport.scrollTop = y * after.height - clientHeight / 2;
+  });
+  panButton.addEventListener("click", () => setPan(!panning));
+  previewButton?.addEventListener("click", () => {
+    setPreview(!outlineOnly);
+    render();
+  });
   // Keep the photo picker outside Shiny's automatic file-upload binding.
   const file = document.createElement("input");
   file.type = "file";
@@ -89,6 +126,12 @@ function initialize(editor) {
   const shade = document.createElement("canvas");
   const paintTools = editor.querySelector("[data-variegation-tools]");
   const paintMode = paintTools.querySelector("[data-paint-mode]");
+  const paintOptions = Array.from(paintMode.options, option => ({
+    style: option.value,
+    value: Number(option.dataset.paintValue),
+    density: Number(option.value.split("_")[1]) / 5,
+  }));
+  const densityByValue = Object.fromEntries(paintOptions.map(option => [option.value, option.density]));
   const colorChoice = paintTools.querySelector("[data-paint-color]");
   colorChoice.addEventListener("change", () => {
     if (!saved) clearConfirmation();
@@ -165,22 +208,29 @@ function initialize(editor) {
     paintMode.disabled = !colorChoice.value;
     if (edit) edit.hidden = !painting;
     confirm.textContent = saved ? "Save variegation" : painting ? "Confirm variegation" : "Confirm outline";
+    if (previewButton) previewButton.disabled = !mask;
     if (!image) return;
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const {width, height} = canvas;
+    context.clearRect(0, 0, width, height);
+    if (!outlineOnly) context.drawImage(image, 0, 0, width, height);
     if (mask) {
-      const overlay = new ImageData(canvas.width, canvas.height);
+      const overlay = new ImageData(width, height);
       const color = colorChoice.value.match(/[a-f0-9]{2}/gi)?.map(hex => parseInt(hex, 16)) ?? [244, 239, 215];
-      const paintColor = [...color, 235];
+      const paintColor = [...color, 242];
+      const edgeColor = [244, 61, 74, 255];
+      const fillColor = [244, 61, 74, painting ? 35 : 78];
       mask.forEach((value, i) => {
         if (!value) return;
-        const x = i % canvas.width, y = Math.floor(i / canvas.width);
-        const fleck = (x + 3 * Math.floor(y / 7)) % 9 < 3 && y % 7 < 3;
-        if (colorChoice.value && (painted?.[i] === 1 || (painted?.[i] === 2 && fleck))) {
-          overlay.data.set(paintColor, i * 4);
-        } else if (!saved) {
-          overlay.data.set([54, 218, 159, painting ? 55 : 100], i * 4);
-        }
+        const x = i % width, y = Math.floor(i / width);
+        const paintValue = painted?.[i];
+        const classicFleck = (x + 3 * Math.floor(y / 7)) % 9 < 3 && y % 7 < 3;
+        const cell = Math.floor(x / 2) % 4 + 4 * (Math.floor(y / 2) % 5);
+        const speckle = paintValue === 2 ? classicFleck : (cell * 7 + 3) % 20 < densityByValue[paintValue];
+        const edge = x === 0 || x === width - 1 || !mask[i - 1] || !mask[i + 1]
+          || !mask[i - width] || !mask[i + width];
+        if (!saved && edge) overlay.data.set(edgeColor, i * 4);
+        else if (colorChoice.value && (paintValue === 1 || speckle)) overlay.data.set(paintColor, i * 4);
+        else if (!saved && !outlineOnly) overlay.data.set(fillColor, i * 4);
       });
       shade.getContext("2d").putImageData(overlay, 0, 0);
       context.drawImage(shade, 0, 0);
@@ -193,10 +243,15 @@ function initialize(editor) {
       context.strokeStyle = "#183e33";
       context.stroke();
     };
-    if (painting) return;
-    for (const [x, y, label] of prompts) mark([x, y], label ? "#a7f0cf" : "#ff956d");
+    if (painting || outlineOnly) return;
+    for (const [x, y, label] of prompts) mark([x, y], label ? "#ff5365" : "#fffefa");
     if (attachment) mark(attachment, "#ffe6a8");
-    if (tip) mark(tip, "#a6dcff");
+    if (tip) mark(tip, "#fa253f");
+  }
+
+  function showCanvas() {
+    viewport.style.setProperty("--trace-native-width", `${canvas.width}px`);
+    view.hidden = false;
   }
 
   function loadSavedTrace() {
@@ -220,17 +275,18 @@ function initialize(editor) {
     };
     const blade = rasterize(saved.path);
     const layer = saved.variegation ?? {};
-    const solid = layer.solid ? rasterize(layer.solid) : null;
-    const speckled = layer.speckled ? rasterize(layer.speckled) : null;
     mask = Uint8Array.from({length: canvas.width * canvas.height}, (_, i) => Number(blade[i * 4 + 3] > 90));
-    painted = Uint8Array.from(mask, (value, i) => {
-      if (!value) return 0;
-      const alpha = i * 4 + 3;
-      return speckled?.[alpha] > 90 ? 2 : solid?.[alpha] > 90 ? 1 : 0;
-    });
+    painted = new Uint8Array(mask.length);
+    for (const {style, value} of paintOptions) {
+      if (!value || !layer[style]) continue;
+      const pixels = rasterize(layer[style]);
+      mask.forEach((inside, i) => {
+        if (inside && pixels[i * 4 + 3] > 90) painted[i] = value;
+      });
+    }
     rasterize(saved.path);
     colorChoice.value = layer.color || "";
-    canvas.hidden = false;
+    showCanvas();
     render();
   }
 
@@ -244,7 +300,13 @@ function initialize(editor) {
     paintMode.value = "solid";
     prompts = [];
     busy = drawing = false;
-    canvas.hidden = true;
+    view.hidden = true;
+    setPreview(false);
+    setPan(false);
+    zoomControl.value = "100";
+    zoomLabel.value = "100%";
+    viewport.style.setProperty("--trace-zoom", 1);
+    viewport.scrollLeft = viewport.scrollTop = 0;
     mode.value = "keep";
     colorChoice.value = "";
     file.value = "";
@@ -270,7 +332,7 @@ function initialize(editor) {
       image.width = canvas.width;
       image.height = canvas.height;
       image.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      canvas.hidden = false;
+      showCanvas();
       tracedImageId = token;
       status.textContent = "Tap the blade to start tracing.";
       render();
@@ -299,7 +361,7 @@ function initialize(editor) {
       }
       if (token !== generation) return;
       mask = result;
-      status.textContent = "Review the green area. Add leaf or background points, or use the brush to correct it.";
+      status.textContent = "Review the red outline. Add leaf or background points, or use the brush to correct it.";
     } catch {
       if (token === generation) {
         stopWorker();
@@ -327,7 +389,7 @@ function initialize(editor) {
     const steps = Math.max(1, Math.ceil(distance / Math.max(1, radius / 2)));
     const layer = painted ?? mask;
     const value = painted
-      ? {solid: 1, speckled: 2, erase: 0}[paintMode.value]
+      ? Number(paintMode.selectedOptions[0].dataset.paintValue)
       : Number(mode.value === "paint");
     for (let step = 1; step <= steps; step++) {
       const cx = Math.round(start[0] + (x - start[0]) * step / steps);
@@ -347,6 +409,14 @@ function initialize(editor) {
 
   canvas.addEventListener("pointerdown", event => {
     if (!image || busy || drawing) return;
+    if (panning) {
+      if (event.pointerType === "mouse") {
+        panStart = {x: event.clientX, y: event.clientY, left: viewport.scrollLeft,
+                    top: viewport.scrollTop, id: event.pointerId};
+        canvas.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
     if (painted && !colorChoice.value) {
       status.textContent = "Choose a variegation color before painting.";
       return;
@@ -368,14 +438,20 @@ function initialize(editor) {
     }
   });
   canvas.addEventListener("pointermove", event => {
-    if (drawing && canvas.hasPointerCapture(event.pointerId)) paint(position(event));
+    if (panStart?.id === event.pointerId) {
+      viewport.scrollLeft = panStart.left + panStart.x - event.clientX;
+      viewport.scrollTop = panStart.top + panStart.y - event.clientY;
+    } else if (drawing && canvas.hasPointerCapture(event.pointerId)) {
+      paint(position(event));
+    }
   });
   canvas.addEventListener("lostpointercapture", () => {
     drawing = false;
-    previousPoint = null;
+    panStart = previousPoint = null;
   });
   edit?.addEventListener("click", () => {
     painted = null;
+    setPreview(false);
     hideSuggestion();
     clearConfirmation();
     status.textContent = "Review the outline and confirm it again to repaint variegation.";

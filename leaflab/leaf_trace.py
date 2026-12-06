@@ -39,6 +39,17 @@ def outline_species_key(name):
     return key
 
 
+SPECKLE_DENSITIES = (10, 25, 50, 75, 95)
+PAINT_LAYERS = {1: "solid", 2: "speckled"} | {
+    index: f"speckled_{density}" for index, density in enumerate(SPECKLE_DENSITIES, 3)
+}
+
+
+def paint_layer_label(style):
+    name, _, density = style.partition("_")
+    return f"{density}% speckled" if density else name.capitalize()
+
+
 def effective_outline(leaf):
     override = leaf.get("outline_override")
     return (
@@ -119,7 +130,7 @@ def reviewed_trace(payload, *, variegation_color=None):
             raise ValueError
         mask = _decode_layer(payload["mask"], width, height, 1).astype(bool)
         painted = (
-            _decode_layer(payload["variegation"], width, height, 2)
+            _decode_layer(payload["variegation"], width, height, max(PAINT_LAYERS))
             if variegation_color and "variegation" in payload
             else None
         )
@@ -215,7 +226,7 @@ def reviewed_trace(payload, *, variegation_color=None):
 
 def _painted_layer(painted, color, normalize):
     layers = {}
-    for value, style in ((1, "solid"), (2, "speckled")):
+    for value, style in PAINT_LAYERS.items():
         loops = list(_boundary_paths(painted == value))
         if sum(map(len, loops)) > 15000:
             raise DomainError("Simplify the variegation painting before saving.")
@@ -239,7 +250,9 @@ def repaint_trace(trace, payload):
         width, height = payload["width"], payload["height"]
         if any(type(n) is not int or not 1 <= n <= MASK_LIMIT for n in (width, height)):
             raise ValueError
-        painted = _decode_layer(payload["variegation"], width, height, 2)
+        painted = _decode_layer(
+            payload["variegation"], width, height, max(PAINT_LAYERS)
+        )
     except (KeyError, TypeError, ValueError, binascii.Error) as exc:
         raise DomainError("Review the variegation before saving.") from exc
     top = -trace["lobe_height"]

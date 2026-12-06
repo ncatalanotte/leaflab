@@ -4,8 +4,13 @@ import numpy as np
 import pytest
 
 from leaflab.domain import DomainError
-from leaflab.leaf_trace import copy_outline, latest_outline_source, reviewed_trace
-from leaflab.specimen_plate import plate
+from leaflab.leaf_trace import (
+    PAINT_LAYERS,
+    copy_outline,
+    latest_outline_source,
+    reviewed_trace,
+)
+from leaflab.specimen_plate import plate, speckle_pattern
 
 
 def test_reviewed_trace_preserves_holes_and_scales_as_a_leaf_override():
@@ -128,3 +133,25 @@ def test_copy_keeps_geometry_and_new_original_replaces_template():
     assert latest_outline_source([copied, original]) == original
     newer = dict(original, id="leaf-3", number=3)
     assert latest_outline_source([original, newer, copied]) == newer
+
+
+@pytest.mark.parametrize("layer", [3, 4, 5, 6, 7])
+def test_speckle_density_is_saved_and_rendered_as_coverage(layer):
+    mask = np.ones((30, 30), dtype=np.uint8)
+    painted = np.full_like(mask, layer)
+    trace = reviewed_trace(
+        dict(
+            width=30,
+            height=30,
+            mask=base64.b64encode(mask).decode(),
+            variegation=base64.b64encode(painted).decode(),
+            attachment=[15, 1],
+            tip=[15, 29],
+        ),
+        variegation_color="#f4efd7",
+    )
+    style = PAINT_LAYERS[layer]
+    assert style in trace["variegation"]
+    density = int(style.split("_")[1])
+    pattern = speckle_pattern("test", style, "#f4efd7")
+    assert pattern.children[0].attrs["d"].count("M") == density / 5

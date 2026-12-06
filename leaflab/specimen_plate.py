@@ -6,7 +6,54 @@ from shiny import ui
 
 from .blade_profiles import BLADE_PROFILES, BladeProfile
 from .forecast_bands import MASS
-from .leaf_trace import effective_outline
+from .leaf_trace import PAINT_LAYERS, effective_outline
+
+
+def speckle_pattern(key, style, color):
+    if style == "speckled":
+        return ui.Tag(
+            "pattern",
+            {
+                "id": key,
+                "patternUnits": "userSpaceOnUse",
+                "width": 0.13,
+                "height": 0.09,
+            },
+            *(
+                ui.Tag("ellipse", {"cx": x, "cy": y, "rx": rx, "ry": ry, "fill": color})
+                for x, y, rx, ry in (
+                    (0.022, 0.020, 0.012, 0.007),
+                    (0.091, 0.021, 0.021, 0.006),
+                    (0.060, 0.050, 0.012, 0.008),
+                    (0.112, 0.073, 0.014, 0.008),
+                    (0.023, 0.075, 0.019, 0.006),
+                )
+            ),
+        )
+    density = int(style.partition("_")[2])
+    cell_width, cell_height = 0.019, 0.012
+    # Each of the 20 cells covers five percent of the repeating tile.
+    cells = [(i % 4, i // 4) for i in range(20) if (i * 7 + 3) % 20 < density / 5]
+    return ui.Tag(
+        "pattern",
+        {
+            "id": key,
+            "patternUnits": "userSpaceOnUse",
+            "width": 4 * cell_width,
+            "height": 5 * cell_height,
+            "data-speckle-density": density,
+        },
+        ui.Tag(
+            "path",
+            {
+                "fill": color,
+                "d": " ".join(
+                    f"M{x * cell_width:.3f} {y * cell_height:.3f} h{cell_width} v{cell_height} h{-cell_width}Z"
+                    for x, y in cells
+                ),
+            },
+        ),
+    )
 
 
 def _painted_variegation(profile, transform, number):
@@ -15,6 +62,7 @@ def _painted_variegation(profile, transform, number):
         return None
     key = f"variegation-{uuid4().hex}"
     color = layer["color"]
+    styles = [style for style in PAINT_LAYERS.values() if style in layer]
     return ui.Tag(
         "g",
         {"transform": transform, "pointer-events": "none", "aria-hidden": "true"},
@@ -26,29 +74,11 @@ def _painted_variegation(profile, transform, number):
                 {"id": f"{key}-blade"},
                 ui.Tag("path", {"d": profile.path, "clip-rule": "evenodd"}),
             ),
-            ui.Tag(
-                "pattern",
-                {
-                    "id": key,
-                    "patternUnits": "userSpaceOnUse",
-                    "width": 0.13,
-                    "height": 0.09,
-                },
-                *(
-                    ui.Tag(
-                        "ellipse", {"cx": x, "cy": y, "rx": rx, "ry": ry, "fill": color}
-                    )
-                    for x, y, rx, ry in (
-                        (0.022, 0.020, 0.012, 0.007),
-                        (0.091, 0.021, 0.021, 0.006),
-                        (0.060, 0.050, 0.012, 0.008),
-                        (0.112, 0.073, 0.014, 0.008),
-                        (0.023, 0.075, 0.019, 0.006),
-                    )
-                ),
-            )
-            if "speckled" in layer
-            else None,
+            *(
+                speckle_pattern(f"{key}-{style}", style, color)
+                for style in styles
+                if style != "solid"
+            ),
         ),
         ui.Tag(
             "g",
@@ -58,14 +88,13 @@ def _painted_variegation(profile, transform, number):
                     "path",
                     {
                         "d": layer[style],
-                        "fill": fill,
+                        "fill": color if style == "solid" else f"url(#{key}-{style})",
                         "fill-rule": "evenodd",
                         "data-variegation": style,
                         "data-leaf-number": number,
                     },
                 )
-                for style, fill in (("solid", color), ("speckled", f"url(#{key})"))
-                if style in layer
+                for style in styles
             ),
         ),
     )

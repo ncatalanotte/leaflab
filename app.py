@@ -52,11 +52,13 @@ from leaflab.insights import (
     expanding_leaves,
 )
 from leaflab.leaf_trace import (
+    PAINT_LAYERS,
     SHARED_OUTLINE_PREFIX,
     VARIEGATION_COLORS,
     effective_outline,
     latest_outline_source,
     outline_species_key,
+    paint_layer_label,
     reviewed_trace,
     selected_paint_color,
 )
@@ -207,9 +209,13 @@ def variegation_tools(prefix):
         ),
         ui.tags.label("Variegation brush", for_=f"{prefix}-variegation-tool"),
         ui.tags.select(
-            ui.tags.option("Solid", value="solid"),
-            ui.tags.option("Speckled", value="speckled"),
-            ui.tags.option("Erase", value="erase"),
+            *(
+                ui.tags.option(
+                    paint_layer_label(style), value=style, data_paint_value=value
+                )
+                for value, style in PAINT_LAYERS.items()
+            ),
+            ui.tags.option("Erase", value="erase", data_paint_value=0),
             id=f"{prefix}-variegation-tool",
             class_="form-select",
             data_paint_mode="",
@@ -225,6 +231,57 @@ def trace_brush(prefix):
         ui.tags.input(
             id=f"{prefix}-outline-brush", type="range", min=2, max=42, value=10
         ),
+    )
+
+
+def trace_viewport(prefix, *, saved=False):
+    return ui.tags.div(
+        ui.div(
+            ui.tags.label("Zoom", for_=f"{prefix}-outline-zoom"),
+            ui.tags.input(
+                id=f"{prefix}-outline-zoom",
+                type="range",
+                min=100,
+                max=400,
+                value=100,
+                step=25,
+                data_trace_zoom="",
+            ),
+            ui.tags.output(
+                "100%", for_=f"{prefix}-outline-zoom", data_trace_zoom_label=""
+            ),
+            ui.tags.button(
+                "Pan image",
+                type="button",
+                class_="btn",
+                aria_pressed="false",
+                data_trace_pan="",
+            ),
+            ui.tags.button(
+                "Only show outline",
+                type="button",
+                class_="btn",
+                aria_pressed="false",
+                data_trace_preview="",
+                disabled=True,
+            )
+            if not saved
+            else None,
+            class_="trace-view-tools",
+        ),
+        ui.tags.div(
+            ui.tags.canvas(
+                aria_label="Saved blade trace"
+                if saved
+                else "Leaf photo and trace preview",
+            ),
+            class_="trace-viewport",
+            role="region",
+            aria_label="Trace image",
+            tabindex=0,
+        ),
+        data_trace_view="",
+        hidden=True,
     )
 
 
@@ -282,7 +339,7 @@ def leaf_outline_picker(prefix):
                 ),
                 variegation_tools(prefix),
                 trace_brush(prefix),
-                ui.tags.canvas(hidden=True, aria_label="Leaf photo and trace preview"),
+                trace_viewport(prefix),
                 ui.tags.p(role="status"),
                 ui.tags.button(
                     "Confirm outline",
@@ -1552,8 +1609,8 @@ def server(input, output, session):
             trace = effective_outline(leaf)[1] or {}
             variegation = trace.get("variegation")
             styles = [
-                style.title()
-                for style in ("solid", "speckled")
+                paint_layer_label(style)
+                for style in PAINT_LAYERS.values()
                 if variegation and style in variegation
             ]
             left, right = (
@@ -1683,8 +1740,11 @@ def server(input, output, session):
         items = active_items()
         if selected_plant() or not items:
             return None
-        return ui.tags.section(
-            ui.h2("Active Leafs"),
+        return ui.tags.details(
+            ui.tags.summary(
+                ui.span("Active Leafs", class_="genus-name"),
+                ui.span(f"{len(items)} active", class_="plant-phase"),
+            ),
             ui.div(
                 *(
                     ui.div(
@@ -1714,7 +1774,8 @@ def server(input, output, session):
                     for item in items
                 )
             ),
-            class_="analysis-panel checklist-panel",
+            class_="genus-disclosure analysis-panel checklist-panel",
+            open=True,
         )
 
     @reactive.effect
@@ -3551,7 +3612,7 @@ def server(input, output, session):
             ui.tags.div(
                 variegation_tools("edit"),
                 trace_brush("edit"),
-                ui.tags.canvas(hidden=True, aria_label="Saved blade trace"),
+                trace_viewport("edit", saved=True),
                 ui.tags.p(role="status"),
                 ui.tags.button(
                     "Save variegation",

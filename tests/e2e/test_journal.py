@@ -362,7 +362,11 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     expect(page.locator("#compare_length")).to_contain_text("North window · Leaf 1")
     expect(page.get_by_role("heading", name="Species benchmarks")).to_be_visible()
     page.get_by_role("button", name="All plants", exact=True).click()
-    expect(page.get_by_role("heading", name="Active Leafs", exact=True)).to_be_visible()
+    active = page.locator("#active_checklist details > summary")
+    expect(active).to_contain_text("Active Leafs")
+    active.click()
+    expect(page.get_by_role("button", name="Open log", exact=True)).to_be_hidden()
+    active.click()
     assert page.evaluate("""() => !!(document.querySelector('#active_checklist')
         .compareDocumentPosition(document.querySelector('.species-register')) & Node.DOCUMENT_POSITION_FOLLOWING)""")
     page.get_by_role("button", name="Open log", exact=True).click()
@@ -573,9 +577,31 @@ def test_paint_variegated_monstera_trace(page):
     size = new_form.get_by_label("Brush size")
     canvas.tap(position={"x": 60, "y": 60})
     expect(new_form.locator("[role=status]").first).to_contain_text(
-        "Review the green area"
+        "Review the red outline"
     )
     expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
+    zoom = new_form.get_by_label("Zoom")
+    width = canvas.bounding_box()["width"]
+    zoom.fill("200")
+    assert canvas.bounding_box()["width"] == pytest.approx(2 * width)
+    pan = new_form.get_by_role("button", name="Pan image")
+    pan.click()
+    expect(pan).to_have_attribute("aria-pressed", "true")
+    pan.click()
+    zoom.fill("100")
+    preview = new_form.get_by_role("button", name="Only show outline")
+    preview.click()
+    assert (
+        canvas.evaluate("(c) => c.getContext('2d').getImageData(0,0,1,1).data[3]") == 0
+    )
+    expect(new_form.get_by_role("button", name="Show photo")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    new_form.get_by_role("button", name="Show photo").click()
+    assert (
+        canvas.evaluate("(c) => c.getContext('2d').getImageData(0,0,1,1).data[3]")
+        == 255
+    )
     size.fill("3")
     mode.select_option("erase")
     for x, y in ((48, 58), (72, 58), (72, 74)):
@@ -598,6 +624,13 @@ def test_paint_variegated_monstera_trace(page):
     canvas.click(position={"x": 60, "y": 47})
     brushes.select_option("speckled")
     canvas.click(position={"x": 60, "y": 69})
+    for density in (10, 25, 50, 75, 95):
+        expect(brushes.locator(f'option[value="speckled_{density}"]')).to_have_text(
+            f"{density}% speckled"
+        )
+    size.fill("5")
+    brushes.select_option("speckled_75")
+    canvas.click(position={"x": 82, "y": 61})
     brushes.select_option("erase")
     canvas.click(position={"x": 30, "y": 69})
     page.get_by_role("button", name="Confirm variegation").click()
@@ -616,6 +649,7 @@ def test_paint_variegated_monstera_trace(page):
         "fill", "#f4d77f"
     )
     expect(card.locator('path[data-variegation="speckled"]')).to_be_visible()
+    expect(card.locator('path[data-variegation="speckled_75"]')).to_be_visible()
     card.get_by_role("button", name="Open Leaf 1, photo outline", exact=True).click()
     counts = page.locator("summary").get_by_text(
         "Fenestration counts · Left 0 · Right 2", exact=True
@@ -644,6 +678,7 @@ def test_paint_variegated_monstera_trace(page):
     expect(card.locator('path[data-variegation="solid"]')).to_have_attribute(
         "fill", "#bde5b5"
     )
+    expect(card.locator('path[data-variegation="speckled_75"]')).to_be_visible()
     page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
     expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
     page.locator("#collection_add summary").click()

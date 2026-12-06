@@ -1,6 +1,6 @@
 import pytest
 
-from leaflab.specimen_plate import blade_rows, plate
+from leaflab.specimen_plate import blade_rows, plate, shared_plate_scale
 
 
 def test_blades_use_a_common_scale_and_distinguish_latest_measurements():
@@ -137,3 +137,33 @@ def test_newest_cut_off_leaf_leads_even_without_a_length():
         tag for tag in artwork.children if "data-cut-off-placeholder" in tag.attrs
     )
     assert float(marker.attrs["x"]) < float(axis.attrs["x1"])
+
+
+def test_species_plates_share_lengths_rulers_and_attachment_baseline():
+    large = dict(
+        id=1, number=1, status="hardened", final_quality="observed", final=12, width=6
+    )
+    small = dict(large, id=2, final=6, width=3, blade_shape="clarinervium")
+    args = [([large], [], "standard"), ([small], [], "standard")]
+    scale = shared_plate_scale(args)
+    drawings = [
+        plate(leaves, observations, "Specimen", blade_shape=shape, species_scale=scale)
+        .children[0]
+        .children[0]
+        for leaves, observations, shape in args
+    ]
+    blades = [
+        next(node for node in svg.children if "data-blade-span" in node.attrs)
+        for svg in drawings
+    ]
+    axes = [
+        next(node for node in svg.children if "data-leaf-axis" in node.attrs)
+        for svg in drawings
+    ]
+    rulers = [
+        next(node for node in svg.children if node.attrs.get("class") == "plate-ruler")
+        for svg in drawings
+    ]
+    assert [float(blade.attrs["data-blade-span"]) for blade in blades] == [156, 78]
+    assert axes[0].attrs["y1"] == axes[1].attrs["y1"]
+    assert rulers[0].attrs["d"] == rulers[1].attrs["d"]

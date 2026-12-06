@@ -79,7 +79,7 @@ from leaflab.presentation import (
 )
 from leaflab.scoring import assessment
 from leaflab.service import DAY, TABLES, Service, export_csv, json_data
-from leaflab.specimen_plate import plate
+from leaflab.specimen_plate import plate, shared_plate_scale
 from leaflab.width import measured_widths
 
 config = Config.load()
@@ -2455,6 +2455,18 @@ def server(input, output, session):
             readings_by_plant.setdefault(reading["plant_id"], []).append(reading)
 
         def specimen_cards(specimens):
+            species_scale = (
+                shared_plate_scale(
+                    (
+                        by_plant.get(item["id"], []),
+                        readings_by_plant.get(item["id"], []),
+                        item["blade_shape"],
+                    )
+                    for item in specimens
+                )
+                if len(specimens) > 1
+                else None
+            )
             cards = []
             for item in specimens:
                 key = item["id"]
@@ -2515,6 +2527,7 @@ def server(input, output, session):
                                     },
                                     blade_shape=item["blade_shape"],
                                     interactive=True,
+                                    species_scale=species_scale,
                                 ),
                                 class_="specimen-visuals" if key in covers else "",
                             ),

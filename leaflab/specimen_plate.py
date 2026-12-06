@@ -134,6 +134,43 @@ def band_graph(bands, x, width, y):
     return parts, labels
 
 
+BLADE_HEIGHT = 156
+PREVIEW_HEIGHT = 84
+
+
+def blade_profile(leaf, default_shape):
+    shape, trace = effective_outline(leaf)
+    return (
+        BladeProfile(**trace) if trace else BLADE_PROFILES.get(shape or default_shape)
+    )
+
+
+def shared_plate_scale(specimens):
+    """Return a length reference and lobe clearance for a species group."""
+    specimens = [
+        (blade_rows(leaves, readings), {leaf["number"]: leaf for leaf in leaves}, shape)
+        for leaves, readings, shape in specimens
+    ]
+    longest = max(
+        (length for rows, _, _ in specimens for _, length, _, _ in rows if length),
+        default=None,
+    )
+    clearance = 0
+    for rows, leaves, shape in specimens:
+        for number, length, _, status in rows:
+            profile = blade_profile(leaves[number], shape)
+            if profile:
+                span = (
+                    length * BLADE_HEIGHT / longest
+                    if length
+                    else PREVIEW_HEIGHT
+                    if status == "Photo outline"
+                    else 0
+                )
+                clearance = max(clearance, profile.lobe_height * span)
+    return longest, clearance
+
+
 def plate(
     leaves,
     active,
@@ -143,6 +180,7 @@ def plate(
     *,
     blade_shape="standard",
     interactive=False,
+    species_scale=None,
 ):
     rows = blade_rows(leaves, active)
     if not rows:
@@ -154,15 +192,14 @@ def plate(
     longest = max(
         (length for _, length, _, _ in rows if length is not None), default=None
     )
-    outlines = {leaf["number"]: effective_outline(leaf) for leaf in leaves}
-    shapes = {number: shape or blade_shape for number, (shape, _) in outlines.items()}
-    profiles = {
-        number: BladeProfile(**trace) if trace else BLADE_PROFILES.get(shapes[number])
-        for number, (_, trace) in outlines.items()
+    reference = species_scale[0] if species_scale else longest
+    shapes = {
+        leaf["number"]: effective_outline(leaf)[0] or blade_shape for leaf in leaves
     }
-    placeholder_height = 84
-    blade_height = 156 if longest else placeholder_height
-    scale = blade_height / longest if longest else None
+    profiles = {leaf["number"]: blade_profile(leaf, blade_shape) for leaf in leaves}
+    placeholder_height = PREVIEW_HEIGHT
+    blade_height = BLADE_HEIGHT if reference else placeholder_height
+    scale = blade_height / reference if reference else None
     spans = {
         n: length * scale
         if length is not None
@@ -171,7 +208,7 @@ def plate(
         else None
         for n, length, _, status in rows
     }
-    base = 53 + max(
+    clearance = max(
         (
             profiles[n].lobe_height * span
             for n, span in spans.items()
@@ -179,6 +216,7 @@ def plate(
         ),
         default=0,
     )
+    base = 53 + (species_scale[1] if species_scale else clearance)
     x = 27
     graphic = []
     legends = []
@@ -342,7 +380,7 @@ def plate(
         if expanding and (width_band := (width_forecasts or {}).get(number)):
             legends.append((f"Leaf {number} · Final width (in)", width_band))
 
-    if scale is not None:
+    if scale is not None and longest:
         ruler = next(
             (
                 value
@@ -457,7 +495,9 @@ def plate(
             aria_label="Leaf illustration, scroll horizontally when needed",
         ),
         ui.tags.figcaption(
-            "Leaves are shown newest to oldest. Blades share one scale. Attachment ends align at the top. Shapes are schematic and measured widths are to scale."
+            "Leaves are shown newest to oldest. Measured blades use the same scale across this species. Shapes are schematic and measured widths are to scale."
+            if longest and species_scale
+            else "Leaves are shown newest to oldest. Blades share one scale. Attachment ends align at the top. Shapes are schematic and measured widths are to scale."
             if longest
             else "",
             " Missing widths are estimated from the selected outline."
@@ -482,6 +522,8 @@ def plate(
             class_="btn journal-link",
             data_download_plate=name,
         ),
-        class_="specimen-plate",
+        class_="specimen-plate specimen-plate-shared"
+        if species_scale
+        else "specimen-plate",
         style=f"--plate-width: {width}px",
     )

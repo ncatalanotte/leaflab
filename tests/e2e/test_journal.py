@@ -680,7 +680,7 @@ def test_paint_variegated_monstera_trace(page):
     expect(page.get_by_text("10.00 in", exact=True)).to_be_visible()
     expect(page.get_by_text("6.00 in", exact=True)).to_be_visible()
     page.get_by_role("button", name=nickname, exact=True).click()
-    page.get_by_text("Log a Monstera cut", exact=True).click()
+    open_details(page, "Log a Monstera cut")
     chop = page.locator("[data-chop-form]")
     pieces = chop.locator(".chop-piece")
     expect(pieces).to_have_count(2)
@@ -715,3 +715,32 @@ def test_paint_variegated_monstera_trace(page):
     expect(choices.get_by_text(f"From {nickname} · Leaf 2", exact=True)).to_have_count(
         1
     )
+
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Hardened leaf", exact=True).click()
+    page.locator("#historical_length").fill("4")
+    page.get_by_role("button", name="Save hardened leaf", exact=True).click()
+    expect(page.get_by_role("button", name="Open Leaf 1", exact=True)).to_be_visible()
+    page.get_by_role("button", name="All plants", exact=True).click()
+    page.locator("summary[data-species-key='monstera deliciosa']").click()
+    larger = page.locator(".specimen-card").filter(
+        has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
+    )
+    smaller = page.locator(".specimen-card").filter(
+        has=page.get_by_role("button", name=f"Open {recipient}", exact=True)
+    )
+    for width in (390, 1440):
+        page.set_viewport_size({"width": width, "height": 844})
+        spans = [
+            card.locator(".plate-leaf-target").count() for card in (larger, smaller)
+        ]
+        assert spans[0] > spans[1]
+        for card in (larger, smaller):
+            expect(card.locator(".plate-ruler")).to_be_visible()
+        ruler_height = [
+            card.locator(".plate-ruler").evaluate(
+                "node => node.getBoundingClientRect().height"
+            )
+            for card in (larger, smaller)
+        ]
+        assert ruler_height[0] == pytest.approx(ruler_height[1], abs=0.1)

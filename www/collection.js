@@ -49,11 +49,8 @@ document.addEventListener("click", (event) => {
 
   const route = event.target.closest("[data-journal-route]");
   if (route) {
-    if (["collection", "species", "pot", "plant", "leaf", "log_leaf", "propagation", "tool"].includes(route.dataset.journalRoute)) {
-      for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_hardened, #collection_photo")) {
-        form.hidden = true;
-        form.open = false;
-      }
+    if (["collection", "species", "pots", "pot", "plant", "leaf", "log_leaf", "propagation", "tool", "quick_measurement"].includes(route.dataset.journalRoute)) {
+      showCollectionForm(null);
     }
     Shiny.setInputValue("journal_route", {
       destination: route.dataset.journalRoute,
@@ -74,16 +71,21 @@ document.addEventListener("click", (event) => {
   if (button.dataset.collectionForm === "collection_hardened") {
     Shiny.setInputValue("historical_form", crypto.randomUUID(), {priority:"event"});
   }
+  showCollectionForm(button.dataset.collectionForm);
+});
+
+function showCollectionForm(id) {
   const menu = document.getElementById("collection_add");
   if (menu) menu.open = false;
-
   for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_hardened, #collection_photo")) {
-    const selected = form.id === button.dataset.collectionForm;
+    const selected = form.id === id;
     form.hidden = !selected;
     form.open = selected;
     if (selected) form.querySelector("summary").focus();
   }
-});
+}
+
+Shiny.addCustomMessageHandler("leaflab.openPlantForm", _message => showCollectionForm("collection_plant"));
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;

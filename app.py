@@ -136,6 +136,8 @@ def server(input, output, session):
     leaf_choice = reactive.value("")
     last_uploaded_file = reactive.value(None)
     historical_request = reactive.value((None, uuid4()))
+    quick_request = reactive.value(None)
+    quick_context = reactive.value(("", "", None))
 
     session.on_ended(identity.close)
 
@@ -255,7 +257,7 @@ def server(input, output, session):
 
     @reactive.effect
     @reactive.event(input.journal_route)
-    def journal_route():
+    async def journal_route():
         if not signed_in():
             return
         event = input.journal_route()
@@ -276,13 +278,21 @@ def server(input, output, session):
             pot_choice.set("")
             plant_choice.set("")
             leaf_choice.set("")
-        elif destination == "pot":
-            if not record_for(collection_index()["pots"], value):
+        elif destination in {"pots", "pot", "add_plant_to_pot"}:
+            if destination != "pots" and not record_for(
+                collection_index()["pots"], value
+            ):
                 return
-            pot_choice.set(value)
+            pot_choice.set(value if destination != "pots" else "")
             species_choice.set("")
             plant_choice.set("")
             leaf_choice.set("")
+            if destination == "add_plant_to_pot":
+                ui.update_navset("navigation", selected="Collection")
+                await session.send_custom_message("leaflab.openPlantForm", {})
+            else:
+                ui.update_navset("navigation", selected="Pots")
+            return
         elif destination == "propagation":
             if value and not record_for(collection_index()["propagation"], value):
                 return
@@ -321,6 +331,11 @@ def server(input, output, session):
                 "Leaf marked as cut off." if cut_off else "Cut-off mark removed.",
             )
             return
+        elif destination == "quick_measurement":
+            quick_context.set((selected_plant(), selected_leaf(), uuid4()))
+            quick_request.set(None)
+            ui.update_navset("navigation", selected="Quick measurement")
+            return
         elif destination == "measurement" and selected_leaf():
             ui.update_navset("navigation", selected="Log")
             return
@@ -338,6 +353,7 @@ def server(input, output, session):
                 route_button("Compare", "tool", value="Compare", class_="btn"),
                 route_button("Field Lab", "tool", value="Field Lab", class_="btn"),
                 route_button("Propagation", "propagation", class_="btn"),
+                route_button("Pots", "pots", class_="btn"),
                 route_button("Settings", "tool", value="Settings", class_="btn"),
                 ui.input_action_button("logout", "Sign out"),
                 aria_label="LeafLab tools",
@@ -386,6 +402,11 @@ def server(input, output, session):
                 data_collection_form=form,
             )
 
+        photo = (
+            add_option("Photo", "collection_photo")
+            if config.auth_url and plants()
+            else None
+        )
         return ui.tags.details(
             ui.tags.summary("Add", class_="btn primary"),
             ui.div(
@@ -393,12 +414,14 @@ def server(input, output, session):
                 add_option("New leaf", "collection_leaf")
                 if plant and not plant["archived"]
                 else None,
+                photo if not plant else None,
+                route_button(
+                    "Measurement", "quick_measurement", class_="btn collection-option"
+                ),
                 add_option("Hardened leaf", "collection_hardened")
                 if plant and not plant["archived"]
                 else None,
-                add_option("Photo", "collection_photo")
-                if config.auth_url and plants()
-                else None,
+                photo if plant else None,
                 class_="collection-options",
             ),
             id="collection_add",
@@ -779,8 +802,8 @@ def server(input, output, session):
                         id="collection_hardened",
                         hidden=True,
                     ),
-                    ui.output_ui("collection"),
                     ui.output_ui("active_checklist"),
+                    ui.output_ui("collection"),
                     ui.tags.details(
                         ui.tags.summary("Add a plant"),
                         ui.input_text("species", "Scientific name"),
@@ -918,6 +941,10 @@ def server(input, output, session):
                 ),
                 field_panel(),
                 propagation_panel(),
+                ui.nav_panel("Pots", ui.output_ui("pots_page")),
+                ui.nav_panel(
+                    "Quick measurement", ui.output_ui("quick_measurement_form")
+                ),
                 ui.nav_panel("History", ui.output_ui("history")),
                 ui.nav_panel(
                     "Settings",
@@ -1152,7 +1179,7 @@ def server(input, output, session):
         if selected_plant() or not items:
             return None
         return ui.tags.section(
-            ui.h2("Active leaf checklist"),
+            ui.h2("Active Leafs"),
             ui.div(
                 *(
                     ui.div(
@@ -1526,15 +1553,6 @@ def server(input, output, session):
             (row for row in plants() if str(row["id"]) == selected_plant()), None
         )
         if not plant:
-            pot = (
-                record_for(collection_index()["pots"], pot_choice())
-                if pot_choice()
-                else None
-            )
-            if pot:
-                return ui.TagList(
-                    route_button("All plants", "collection"), ui.h1(pot["name"])
-                )
             return ui.h1("Collection")
         return ui.TagList(
             ui.h1(plant["display_name"]),
@@ -1544,6 +1562,101 @@ def server(input, output, session):
     def observed_variegation(plant):
         value = plant["variegation"]
         return value if value not in {"Unknown", "None observed"} else None
+
+    @render.ui
+    def pots_page():
+        if not signed_in():
+            return None
+        data = collection_index()
+        occupancy = data["occupancy"]
+        pot = record_for(data["pots"], pot_choice())
+        if not pot:
+            return ui.TagList(
+                ui.h1("Pots"),
+                ui.div(
+                    *(
+                        route_button(
+                            f"{row['name']} · {size_text(row)}",
+                            "pot",
+                            value=str(row["id"]),
+                            class_="leaf-record",
+                        )
+                        for row in data["pots"]
+                    ),
+                    class_="leaf-records",
+                )
+                if data["pots"]
+                else ui.p("No pots recorded. Add a pot when setting up a plant."),
+            )
+        occupants = [row for row in plants() if occupancy.get(row["id"]) == pot["id"]]
+        names = " · ".join(row["display_name"] for row in occupants)
+        taxa = list(dict.fromkeys(species_name(row["species"]) for row in occupants))
+        events = [row for row in data["pot_events"] if row["pot_id"] == pot["id"]]
+        return ui.TagList(
+            ui.div(
+                ui.h1(pot["name"]),
+                route_button("All pots", "pots"),
+                class_="page-heading",
+            ),
+            ui.p(size_text(pot), " · ", pot["medium"] or "Substrate unrecorded"),
+            label_preview(
+                "POT",
+                pot,
+                " / ".join(taxa) or pot["name"],
+                None,
+                [
+                    pot["name"],
+                    size_text(pot),
+                    names,
+                    f"Set up {pot['started_on']:%b %d, %Y}"
+                    if pot["started_on"]
+                    else None,
+                ],
+            ),
+            ui.tags.details(
+                ui.tags.summary("Edit pot size"),
+                ui.input_text("edited_pot_diameter", "Diameter"),
+                ui.input_text("edited_pot_depth", "Depth (optional)"),
+                ui.input_select("edited_pot_unit", "Unit", ["in", "cm"]),
+                ui.input_action_button("save_pot_size", "Save pot size"),
+            ),
+            route_button(
+                "Add plant to this pot",
+                "add_plant_to_pot",
+                value=str(pot["id"]),
+                class_="btn primary",
+            ),
+            ui.h2("Current occupants"),
+            ui.div(
+                *(
+                    route_button(
+                        row["display_name"],
+                        "plant",
+                        value=str(row["id"]),
+                    )
+                    for row in occupants
+                )
+            )
+            if occupants
+            else ui.p("No plants currently assigned."),
+            ui.tags.details(
+                ui.tags.summary("Log a shared pot event"),
+                ui.input_date("pot_event_date", "Date", value=today()),
+                ui.input_select(
+                    "pot_event_kind",
+                    "Event",
+                    ["Watered", "Substrate changed", "Other"],
+                ),
+                ui.input_text_area("pot_event_notes", "Notes"),
+                ui.input_action_button("save_pot_event", "Save pot event"),
+            ),
+            table(
+                ["Date", "Pot event", "Notes"],
+                [(row["event_on"], row["kind"], row["notes"]) for row in events],
+            )
+            if events
+            else None,
+        )
 
     @render.ui
     def collection():
@@ -1556,84 +1669,6 @@ def server(input, output, session):
         data = collection_index()
         pot_map = {row["id"]: row for row in data["pots"]}
         occupancy = data["occupancy"]
-        if pot_choice() and not plant:
-            pot = record_for(data["pots"], pot_choice())
-            if pot:
-                occupants = [
-                    row for row in plants() if occupancy.get(row["id"]) == pot["id"]
-                ]
-                names = " · ".join(row["display_name"] for row in occupants)
-                taxa = list(
-                    dict.fromkeys(species_name(row["species"]) for row in occupants)
-                )
-                events = [
-                    row for row in data["pot_events"] if row["pot_id"] == pot["id"]
-                ]
-                return ui.TagList(
-                    ui.p(
-                        size_text(pot), " · ", pot["medium"] or "Substrate unrecorded"
-                    ),
-                    label_preview(
-                        "POT",
-                        pot,
-                        " / ".join(taxa) or pot["name"],
-                        None,
-                        [
-                            pot["name"],
-                            size_text(pot),
-                            names,
-                            f"Set up {pot['started_on']:%b %d, %Y}"
-                            if pot["started_on"]
-                            else None,
-                        ],
-                    ),
-                    ui.tags.details(
-                        ui.tags.summary("Edit pot size"),
-                        ui.input_text("edited_pot_diameter", "Diameter"),
-                        ui.input_text("edited_pot_depth", "Depth (optional)"),
-                        ui.input_select("edited_pot_unit", "Unit", ["in", "cm"]),
-                        ui.input_action_button("save_pot_size", "Save pot size"),
-                    ),
-                    ui.tags.button(
-                        "Add plant to this pot",
-                        type="button",
-                        class_="btn primary",
-                        data_collection_form="collection_plant",
-                    ),
-                    ui.h2("Current occupants"),
-                    ui.div(
-                        *(
-                            route_button(
-                                row["display_name"],
-                                "plant",
-                                value=str(row["id"]),
-                            )
-                            for row in occupants
-                        )
-                    )
-                    if occupants
-                    else ui.p("No plants currently assigned."),
-                    ui.tags.details(
-                        ui.tags.summary("Log a shared pot event"),
-                        ui.input_date("pot_event_date", "Date", value=today()),
-                        ui.input_select(
-                            "pot_event_kind",
-                            "Event",
-                            ["Watered", "Substrate changed", "Other"],
-                        ),
-                        ui.input_text_area("pot_event_notes", "Notes"),
-                        ui.input_action_button("save_pot_event", "Save pot event"),
-                    ),
-                    table(
-                        ["Date", "Pot event", "Notes"],
-                        [
-                            (row["event_on"], row["kind"], row["notes"])
-                            for row in events
-                        ],
-                    )
-                    if events
-                    else None,
-                )
         if plant:
             movements = [
                 row for row in data["pot_moves"] if row["plant_id"] == plant["id"]
@@ -2014,21 +2049,6 @@ def server(input, output, session):
             )
             if grouped
             else ui.p("Add a plant to start tracking its leaves."),
-            ui.tags.details(
-                ui.tags.summary("Pots"),
-                ui.div(
-                    *(
-                        route_button(
-                            f"{pot['name']} · {size_text(pot)}",
-                            "pot",
-                            value=str(pot["id"]),
-                        )
-                        for pot in data["pots"]
-                    )
-                ),
-            )
-            if data["pots"]
-            else None,
         )
 
     @reactive.effect
@@ -2386,6 +2406,167 @@ def server(input, output, session):
             care_form(local_zone, True),
         )
 
+    @reactive.calc
+    def quick_leaves():
+        return [
+            leaf
+            for leaf in owned_leaves()
+            if not leaf["archived"]
+            and not leaf["cut_off"]
+            and leaf["status"] in {"expanding", "length_stable", "hardened"}
+        ]
+
+    @render.ui
+    def quick_measurement_form():
+        if not signed_in():
+            return None
+        plant_id, _, _ = quick_context.get()
+        plant = record_for(plants(), plant_id)
+        species = {
+            species_name(row["species"]).casefold(): species_name(row["species"])
+            for row in quick_leaves()
+        }
+        default = species_name(plant["species"]).casefold() if plant else ""
+        return ui.div(
+            ui.h1("Add measurement"),
+            ui.p("The measurement uses the current time."),
+            ui.input_select(
+                "quick_species",
+                "Species",
+                {"": "Choose a species", **dict(sorted(species.items()))},
+                selected=default if default in species else "",
+            ),
+            ui.output_ui("quick_plant_picker"),
+            ui.output_ui("quick_leaf_picker"),
+            ui.div(
+                ui.input_text("quick_length", "Blade length"),
+                ui.input_text("quick_width", "Blade width (optional)"),
+                ui.input_select(
+                    "quick_unit",
+                    "Unit",
+                    ["in", "cm"],
+                    selected=profile().get("preferred_unit", "in"),
+                ),
+                class_="form-row",
+            ),
+            ui.tags.details(
+                ui.tags.summary("Confirm an unusual measurement"),
+                ui.input_checkbox(
+                    "quick_confirm", "Confirm unusual length or decrease"
+                ),
+            ),
+            ui.input_action_button("quick_save", "Save measurement", class_="primary"),
+            class_="journal-form",
+        )
+
+    @render.ui
+    def quick_plant_picker():
+        if not signed_in():
+            return None
+        plant_id, _, _ = quick_context.get()
+        species = input.quick_species()
+        eligible = {
+            leaf["plant_id"]
+            for leaf in quick_leaves()
+            if species_name(leaf["species"]).casefold() == species
+        }
+        choices = {
+            str(key): name for key, name in plant_labels().items() if key in eligible
+        }
+        return ui.input_select(
+            "quick_plant",
+            "Plant",
+            {"": "Choose a plant", **choices},
+            selected=plant_id if plant_id in choices else "",
+        )
+
+    @render.ui
+    def quick_leaf_picker():
+        if not signed_in():
+            return None
+        _, leaf_id, _ = quick_context.get()
+        species, plant_id = input.quick_species(), input.quick_plant()
+        candidates = [
+            leaf
+            for leaf in quick_leaves()
+            if str(leaf["plant_id"]) == plant_id
+            and species_name(leaf["species"]).casefold() == species
+        ]
+        choices = {
+            str(
+                leaf["id"]
+            ): f"Leaf {leaf['number']} · {leaf['status'].replace('_', ' ').capitalize()}"
+            for leaf in sorted(
+                candidates, key=lambda leaf: leaf["number"], reverse=True
+            )
+        }
+        return ui.input_select(
+            "quick_leaf",
+            "Leaf",
+            {"": "Choose a leaf", **choices},
+            selected=leaf_id if leaf_id in choices else "",
+        )
+
+    @reactive.effect
+    @reactive.event(input.quick_save)
+    def save_quick_measurement():
+        if not signed_in():
+            return
+        try:
+            owner = identity.owner()
+            leaf = record_for(quick_leaves(), input.quick_leaf())
+            if (
+                not leaf
+                or str(leaf["plant_id"]) != input.quick_plant()
+                or species_name(leaf["species"]).casefold() != input.quick_species()
+            ):
+                raise DomainError(
+                    "Choose a species, plant, and leaf for this measurement."
+                )
+            original, width, unit = (
+                input.quick_length(),
+                input.quick_width(),
+                input.quick_unit(),
+            )
+            payload = (leaf["id"], original, width, unit)
+            saved_request = quick_request.get()
+            if not saved_request or saved_request[0] != payload:
+                saved_request = payload, uuid4(), datetime.now(UTC)
+                quick_request.set(saved_request)
+            service.save_measurement(
+                owner,
+                leaf["id"],
+                observed_at=saved_request[2],
+                original=original,
+                width=width,
+                unit=unit,
+                request_id=saved_request[1],
+                confirm=input.quick_confirm(),
+            )
+        except (AuthError, DomainError) as error:
+            set_notice(str(error))
+            return
+        except SQLAlchemyError:
+            set_notice(
+                "Measurement unsaved. Check the connection and retry. Your draft is still here."
+            )
+            return
+        species_choice.set(species_name(leaf["species"]).casefold())
+        plant_choice.set(str(leaf["plant_id"]))
+        leaf_choice.set(str(leaf["id"]))
+        pot_choice.set("")
+        finish_measurement(owner, "Measurement saved")
+
+    def finish_measurement(owner, success):
+        invalidate()
+        try:
+            rerun(owner)
+        except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
+            set_notice("Measurement saved. Forecast unavailable. Retry from Dashboard.")
+        else:
+            set_notice(success)
+        ui.update_navset("navigation", selected="Dashboard")
+
     @reactive.effect
     @reactive.event(input.save, input.undo)
     def observation():
@@ -2461,20 +2642,14 @@ def server(input, output, session):
         ui.update_text("length", value="")
         ui.update_text("observation_width", value="")
         ui.update_checkbox("clear_width", value=False)
-        invalidate()
-        try:
-            rerun(owner)
-            if undo:
-                set_notice("Observation withdrawn")
-            elif blade_state == "tip broken":
-                set_notice(
-                    "Damaged length saved. See the Dashboard for the remaining-blade forecast."
-                )
-            else:
-                set_notice("Measurement saved")
-        except (SQLAlchemyError, ValueError, ArithmeticError, RuntimeError):
-            set_notice("Measurement saved. Forecast unavailable. Retry from Dashboard.")
-        ui.update_navset("navigation", selected="Dashboard")
+        finish_measurement(
+            owner,
+            "Observation withdrawn"
+            if undo
+            else "Damaged length saved. See the Dashboard for the remaining-blade forecast."
+            if blade_state == "tip broken"
+            else "Measurement saved",
+        )
 
     undo_count = reactive.value(0)
 

@@ -239,7 +239,7 @@ def register(
             plant_choice.set("")
             leaf_choice.set("")
             pot_choice.set(str(row["id"]))
-            ui.update_navset("navigation", selected="Collection")
+            ui.update_navset("navigation", selected="Pots")
         else:
             prop_choice.set(str(row["id"]))
             ui.update_navset("navigation", selected="Propagation")

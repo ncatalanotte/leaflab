@@ -55,7 +55,8 @@ the existing cross journal for pollinations.
 
 Code 128 labels encode owner-scoped record IDs. Open **Print / Reprint label**
 on a plant, pot or propagation record. Choose a width, then select the matching
-label stock in the printer dialog. The **Scan** button beside **Add** opens the label scanner. It uses
-the rear camera when available. Printed codes also work via manual entry.
+label stock in the printer dialog. **Scan** beside **Add** opens the scanner and
+starts the rear camera when available. Printed codes also work via manual entry.
+Open the pot register through **Tools > Pots**.
 The bundled ZXing and JsBarcode libraries keep barcode processing in the
 browser. Their license notices are in `www/vendor`.

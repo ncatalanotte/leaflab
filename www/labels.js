@@ -49,6 +49,37 @@
     printWindow.print();
   }
 
+  async function startCamera() {
+    stop();
+    const currentAttempt = attempt;
+    const video = document.getElementById("label-video");
+    const feedback = document.getElementById("label-camera-feedback");
+    feedback.textContent = "Waiting for camera permission…";
+    video.hidden = false;
+    try {
+      const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+      const controls = await reader.decodeFromVideoDevice(undefined, video, (result, error, control) => {
+        if (!result || currentAttempt !== attempt) return;
+        const code = result.getText();
+        if (!/^(PLT|POT|PRO)-[0-9A-F]{12}$/i.test(code)) return;
+        control.stop();
+        stop();
+        feedback.textContent = "Label scanned.";
+        Shiny.setInputValue("camera_label", code, { priority: "event" });
+      });
+      if (currentAttempt !== attempt) controls.stop();
+      else {
+        scanner = controls;
+        feedback.textContent = "Hold the barcode horizontally in the camera view.";
+      }
+    } catch {
+      if (currentAttempt === attempt) {
+        stop();
+        feedback.textContent = "Camera unavailable. Enter the printed ID below.";
+      }
+    }
+  }
+
   document.addEventListener("click", async event => {
     const toggle = event.target.closest("#collection_scan");
     if (toggle) {
@@ -58,6 +89,7 @@
         if (add) add.open = false;
       }
       setPanel(open);
+      if (open) await startCamera();
       return;
     }
     if (event.target.closest("[data-journal-route], [data-collection-form], [data-log-leaf], #logout, #collection_add > summary")) {
@@ -73,34 +105,7 @@
     } else if ("labelStop" in button.dataset) {
       stop();
     } else {
-      stop();
-      const currentAttempt = attempt;
-      const video = document.getElementById("label-video");
-      const feedback = document.getElementById("label-camera-feedback");
-      feedback.textContent = "Waiting for camera permission…";
-      video.hidden = false;
-      const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
-      try {
-        const controls = await reader.decodeFromVideoDevice(undefined, video, (result, error, control) => {
-          if (!result || currentAttempt !== attempt) return;
-          const code = result.getText();
-          if (!/^(PLT|POT|PRO)-[0-9A-F]{12}$/i.test(code)) return;
-          control.stop();
-          stop();
-          feedback.textContent = "Label scanned.";
-          Shiny.setInputValue("camera_label", code, { priority: "event" });
-        });
-        if (currentAttempt !== attempt) controls.stop();
-        else {
-          scanner = controls;
-          feedback.textContent = "Hold the barcode horizontally in the camera view.";
-        }
-      } catch {
-        if (currentAttempt === attempt) {
-          stop();
-          feedback.textContent = "Camera unavailable. Enter the printed ID below.";
-        }
-      }
+      await startCamera();
     }
   });
 

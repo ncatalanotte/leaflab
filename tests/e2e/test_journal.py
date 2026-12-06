@@ -192,6 +192,21 @@ def test_mobile_journal(page):
     expect(placeholder).to_be_visible()
     expect(placeholder).to_have_css("fill", "rgb(255, 240, 179)")
     expect(specimen.locator('[data-leaf-axis="3"]')).to_have_count(0)
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Measurement", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Add measurement", exact=True)
+    ).to_be_visible()
+    page.locator("#quick_species").select_option("anthurium browser test")
+    page.locator("#quick_plant").select_option(label=nickname)
+    page.locator("#quick_leaf").select_option(label="Leaf 4 · Expanding")
+    page.locator("#quick_length").fill("6")
+    page.locator("#quick_width").fill("3.5")
+    page.get_by_role("button", name="Save measurement", exact=True).click()
+    expect(page.locator("#notice")).to_have_text("Measurement saved")
+    expect(page.get_by_role("heading", name="Growth dashboard")).to_be_visible()
+    expect(page.locator(".current-reading .forecast-value")).to_have_text("6.00 in")
+    expect(page.locator("#width_summary")).to_contain_text("3.50 in")
     page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
@@ -293,7 +308,9 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     expect(page.locator("#compare_length")).to_contain_text("North window · Leaf 1")
     expect(page.get_by_role("heading", name="Species benchmarks")).to_be_visible()
     page.get_by_role("button", name="All plants", exact=True).click()
-    expect(page.get_by_role("heading", name="Active leaf checklist")).to_be_visible()
+    expect(page.get_by_role("heading", name="Active Leafs", exact=True)).to_be_visible()
+    assert page.evaluate("""() => !!(document.querySelector('#active_checklist')
+        .compareDocumentPosition(document.querySelector('.species-register')) & Node.DOCUMENT_POSITION_FOLLOWING)""")
     page.get_by_role("button", name="Open log", exact=True).click()
     expect(page.get_by_role("heading", name="Log a measurement")).to_be_visible()
     open_details(page, "Log growing conditions")
@@ -368,21 +385,26 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     page.get_by_role("button", name="All plants", exact=True).click()
     scan = page.get_by_role("button", name="Scan", exact=True)
     expect(scan).to_have_attribute("aria-expanded", "false")
-    scan.click()
-    expect(scan).to_have_attribute("aria-expanded", "true")
     page.evaluate("""() => {
         window.scannerStops = 0;
         ZXingBrowser.BrowserMultiFormatOneDReader.prototype.decodeFromVideoDevice = async () => ({
             stop: () => window.scannerStops++
         });
     }""")
-    page.get_by_role("button", name="Use camera").click()
+    scan.click()
+    expect(scan).to_have_attribute("aria-expanded", "true")
     expect(page.locator("#label-video")).to_be_visible()
     page.get_by_role("button", name="Use camera").press("Escape")
     expect(scan).to_be_focused()
     expect(page.locator("#label-scanner")).to_be_hidden()
     assert page.evaluate("window.scannerStops") == 1
+    page.evaluate("""() => {
+        ZXingBrowser.BrowserMultiFormatOneDReader.prototype.decodeFromVideoDevice = async () => {
+            throw new DOMException('Camera denied', 'NotAllowedError');
+        };
+    }""")
     scan.click()
+    expect(page.locator("#label-camera-feedback")).to_contain_text("Camera unavailable")
     page.get_by_label("Printed label ID").fill(code)
     page.get_by_role("button", name="Open label", exact=True).click()
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
@@ -409,6 +431,11 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     page.get_by_label("Printed label ID").fill(code)
     page.get_by_role("button", name="Open label", exact=True).click()
     page.get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True).click()
+    expect(
+        page.locator("#pots_page").get_by_role(
+            "heading", name="Test shared pot", exact=True
+        )
+    ).to_be_visible()
     page.get_by_role("button", name="Add plant to this pot", exact=True).click()
     expect(
         page.get_by_label("Pot", exact=True).locator("option:checked")
@@ -424,3 +451,11 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
         "Alocasia macrorrhizos"
     )
     expect(page.locator("#collection .analysis-note code")).to_contain_text("PLT-")
+    page.locator("#header_tools summary").click()
+    page.get_by_role("button", name="Pots", exact=True).click()
+    expect(page.get_by_role("heading", name="Pots", exact=True)).to_be_visible()
+    expect(
+        page.locator("#pots_page")
+        .get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True)
+        .first
+    ).to_be_visible()

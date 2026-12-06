@@ -60,7 +60,7 @@ def record_forecast(conn, owner, leaf, actual):
         """SELECT id,final,emergence,hardened_at FROM leaflab.leaves
         WHERE owner_id=:o AND plant_id=:p AND id<>:l
           AND stable_at <= :start AND status IN ('length_stable','hardened')
-          AND final_quality='observed'
+          AND final_quality='observed' AND reference_eligible
         ORDER BY stable_at DESC LIMIT 20""",
         o=owner.id,
         p=leaf["plant_id"],

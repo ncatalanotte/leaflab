@@ -125,6 +125,7 @@ def server(input, output, session):
     prop_choice = reactive.value("")
     leaf_choice = reactive.value("")
     last_uploaded_file = reactive.value(None)
+    historical_request = reactive.value((None, uuid4()))
 
     session.on_ended(identity.close)
 
@@ -317,6 +318,9 @@ def server(input, output, session):
             ui.div(
                 add_option("Plant", "collection_plant"),
                 add_option("New leaf", "collection_leaf")
+                if plant and not plant["archived"]
+                else None,
+                add_option("Hardened leaf", "collection_hardened")
                 if plant and not plant["archived"]
                 else None,
                 add_option("Photo", "collection_photo")
@@ -623,6 +627,39 @@ def server(input, output, session):
                             "start_leaf", "Start leaf", class_="primary"
                         ),
                         id="collection_leaf",
+                        hidden=True,
+                    ),
+                    ui.tags.details(
+                        ui.tags.summary("Log a hardened leaf"),
+                        ui.input_text("historical_length", "Final blade length"),
+                        ui.input_text(
+                            "historical_width", "Final blade width (optional)"
+                        ),
+                        ui.input_select(
+                            "historical_unit", "Dimension unit", ["in", "cm"]
+                        ),
+                        ui.input_select(
+                            "historical_quality",
+                            "Dimension quality",
+                            {"observed": "Measured", "approximate": "Approximate"},
+                        ),
+                        ui.tags.details(
+                            ui.tags.summary("Add known dates or notes"),
+                            ui.input_text(
+                                "historical_emergence", "Emergence date (YYYY-MM-DD)"
+                            ),
+                            ui.input_text(
+                                "historical_stable", "Length stabilized (YYYY-MM-DD)"
+                            ),
+                            ui.input_text(
+                                "historical_hardened", "Hardened on (YYYY-MM-DD)"
+                            ),
+                            ui.input_text_area("historical_notes", "Historical notes"),
+                        ),
+                        ui.input_action_button(
+                            "save_hardened_leaf", "Save hardened leaf", class_="primary"
+                        ),
+                        id="collection_hardened",
                         hidden=True,
                     ),
                     scanner_panel(),
@@ -1142,7 +1179,23 @@ def server(input, output, session):
                 and widths[0]["observed_at"] != leaf["emergence"]
             ):
                 notes.append(f"{label} needs a day-zero width for relative width.")
-        return ui.p(" ".join(notes), class_="analysis-note") if notes else None
+        finals = [
+            (
+                label,
+                fmt(leaf["final"]),
+                fmt(leaf["width"]),
+                leaf["final_quality"] or "—",
+            )
+            for label, leaf, _ in series
+            if leaf["final"] is not None
+            and leaf["status"] in {"hardened", "length_stable"}
+        ]
+        return ui.TagList(
+            ui.p(" ".join(notes), class_="analysis-note") if notes else None,
+            table(["Leaf", "Final length (in)", "Final width (in)", "Quality"], finals)
+            if finals
+            else None,
+        )
 
     @render.ui
     def species_benchmark():
@@ -1961,6 +2014,61 @@ def server(input, output, session):
             "Leaf started. If the forecast is unavailable, retry from Dashboard.",
         )
 
+    @reactive.effect
+    @reactive.event(input.save_hardened_leaf)
+    async def save_hardened_leaf():
+        def operation(owner):
+            def known_date(value):
+                if not value.strip():
+                    return None
+                civil = calendar_date.fromisoformat(value.strip())
+                if civil > today():
+                    raise DomainError("Enter a date at or before today.")
+                # Date-only records use the first local instant of the day.
+                return local_time(f"{civil.isoformat()}T00:00", zone(), 0)
+
+            target_plant = selected_plant()
+            values = dict(
+                length=input.historical_length(),
+                width=input.historical_width(),
+                unit=input.historical_unit(),
+                quality=input.historical_quality(),
+                emergence=known_date(input.historical_emergence()),
+                stable_at=known_date(input.historical_stable()),
+                hardened_at=known_date(input.historical_hardened()),
+                notes=input.historical_notes(),
+            )
+            fingerprint = (target_plant, input.historical_form(), *values.values())
+            previous, request_id = historical_request.get()
+            if previous != fingerprint:
+                request_id = uuid4()
+                historical_request.set((fingerprint, request_id))
+            row = service.log_hardened_leaf(
+                owner, target_plant, request_id=request_id, **values
+            )
+            leaf_choice.set(str(row["id"]))
+
+        if action(operation, "Hardened leaf saved."):
+            for name in ("length", "width", "emergence", "stable", "hardened"):
+                ui.update_text(f"historical_{name}", value="")
+            ui.update_text_area("historical_notes", value="")
+            await session.send_custom_message("leaflab.closeHistoricalForm", {})
+
+    @reactive.effect
+    @reactive.event(input.update_hardened_dimensions)
+    def update_hardened_dimensions():
+        action(
+            lambda owner: service.correct_hardened_dimensions(
+                owner,
+                selected_leaf(),
+                length=input.edit_historical_length(),
+                width=input.edit_historical_width(),
+                unit=input.edit_historical_unit(),
+                quality=input.edit_historical_quality(),
+            ),
+            "Final dimensions saved.",
+        )
+
     def care_form(local_zone, has_leaf):
         categories = [
             "medium change",
@@ -2421,6 +2529,69 @@ def server(input, output, session):
                 ui.h1("Growth dashboard"),
                 ui.p("Choose a plant and open a leaf from Collection."),
                 class_="panel dashboard-empty",
+            ), None
+        leaf = data["leaf"]
+        if (
+            leaf["status"] == "hardened"
+            and leaf["final"] is not None
+            and not data["actual"]
+            and not data["current"]
+        ):
+            return ui.div(
+                ui.h1(f"Leaf {leaf['number']} · Hardened"),
+                ui.div(
+                    ui.tags.article(
+                        ui.h2("Recorded final blade length"),
+                        ui.div(fmt(leaf["final"], " in"), class_="forecast-value"),
+                        ui.p("Approximate measurement")
+                        if leaf["final_quality"] == "approximate"
+                        else None,
+                        class_="forecast current-reading",
+                    ),
+                    ui.tags.article(
+                        ui.h2("Final blade width"),
+                        ui.div(
+                            fmt(leaf["width"], " in")
+                            if leaf["width"] is not None
+                            else "—",
+                            class_="forecast-value",
+                        ),
+                        class_="forecast",
+                    ),
+                    class_="headlines",
+                ),
+                ui.p(f"Hardened {date(leaf['hardened_at'], zone(), 'date only')}")
+                if leaf["hardened_at"]
+                else None,
+                ui.p(leaf["notes"]) if leaf["notes"] else None,
+                ui.tags.details(
+                    ui.tags.summary("Edit final dimensions"),
+                    ui.input_text(
+                        "edit_historical_length",
+                        "Final blade length",
+                        value=str(leaf["final"]),
+                    ),
+                    ui.input_text(
+                        "edit_historical_width",
+                        "Final blade width (optional)",
+                        value=str(leaf["width"] or ""),
+                    ),
+                    ui.input_select(
+                        "edit_historical_unit", "Dimension unit", ["in", "cm"]
+                    ),
+                    ui.input_select(
+                        "edit_historical_quality",
+                        "Dimension quality",
+                        {"observed": "Measured", "approximate": "Approximate"},
+                        selected=leaf["final_quality"] or "observed",
+                    ),
+                    ui.input_action_button(
+                        "update_hardened_dimensions",
+                        "Save final dimensions",
+                        class_="primary",
+                    ),
+                ),
+                class_="historical-leaf-dashboard",
             ), None
         origin, initial, observed = elapsed(data)
         latest = observed[-1] if observed else None

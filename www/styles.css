@@ -687,3 +687,7 @@ details[open] > summary { margin-bottom: 0.75rem; }
 
 .pot-setup { padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .55rem; margin: .45rem 0 .95rem; }
 .pot-setup legend { float: none; width: auto; padding-inline: .35rem; font-size: 1rem; font-weight: 700; }
+
+#dashboard:has(.historical-leaf-dashboard) ~ .chart-grid,
+#dashboard:has(.historical-leaf-dashboard) ~ .residual-panel,
+#dashboard:has(.historical-leaf-dashboard) ~ .width-panel { display: none; }

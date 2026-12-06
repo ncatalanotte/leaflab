@@ -67,7 +67,7 @@ def test_mobile_journal(page):
     expect(page.get_by_role("navigation", name="Journal location")).to_contain_text(
         "Leaf 1"
     )
-    page.get_by_label("Blade length").fill("4.125")
+    page.get_by_label("Blade length", exact=True).fill("4.125")
     page.get_by_label("Blade width (optional)", exact=True).fill("2.125")
     observed = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
     page.get_by_label("Observed local date and time").fill(observed)
@@ -89,6 +89,20 @@ def test_mobile_journal(page):
     expect(
         page.get_by_role("heading", name="Projected final blade length")
     ).to_be_visible()
+    page.get_by_role("button", name=nickname, exact=True).click()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Hardened leaf", exact=True).click()
+    page.locator("#historical_length").fill("30.48")
+    page.locator("#historical_width").fill("15.24")
+    page.locator("#historical_unit").select_option("cm")
+    page.get_by_role("button", name="Save hardened leaf", exact=True).click()
+    expect(page.locator("#notice")).to_have_text("Hardened leaf saved.")
+    page.get_by_role("button", name="Open Leaf 2", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Leaf 2 · Hardened", exact=True)
+    ).to_be_visible()
+    expect(page.locator(".historical-leaf-dashboard")).to_contain_text("12.00 in")
+    expect(page.locator(".historical-leaf-dashboard")).to_contain_text("6.00 in")
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
     assert not errors

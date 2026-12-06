@@ -198,6 +198,71 @@ class Service:
             record_forecast(conn, owner, leaf, self._active(conn, owner, leaf["id"]))
             return leaf
 
+    def log_hardened_leaf(
+        self,
+        owner,
+        plant,
+        *,
+        length,
+        width=None,
+        unit="in",
+        quality="observed",
+        emergence=None,
+        stable_at=None,
+        hardened_at=None,
+        notes=None,
+        request_id=None,
+    ):
+        if quality not in {"observed", "approximate"}:
+            raise DomainError("Choose the quality of the final dimensions.")
+        dates = [
+            value for value in (emergence, stable_at, hardened_at) if value is not None
+        ]
+        if any(value.tzinfo is None or value > datetime.now(UTC) for value in dates):
+            raise DomainError("Use dates at or before today.")
+        if dates != sorted(dates):
+            raise DomainError("Emergence must precede stability and hardening.")
+        return self.start_leaf(
+            owner,
+            plant,
+            status="hardened",
+            final=inches(length, unit),
+            width=inches(width, unit) if width else None,
+            final_quality=quality,
+            emergence=emergence,
+            stable_at=stable_at,
+            hardened_at=hardened_at,
+            precision="date only",
+            notes=notes or None,
+            request_id=request_id,
+            reference_eligible=False,
+            eligibility_reason="Final dimensions only; no expansion observations.",
+        )
+
+    def correct_hardened_dimensions(self, owner, leaf, *, length, width, unit, quality):
+        if quality not in {"observed", "approximate"}:
+            raise DomainError("Choose the quality of the final dimensions.")
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            if (
+                item["status"] != "hardened"
+                or item["final"] is None
+                or self._active(conn, owner, leaf)
+            ):
+                raise DomainError(
+                    "Select a hardened leaf with a final-dimensions record."
+                )
+            return one(
+                conn,
+                """UPDATE leaflab.leaves SET final=:length, width=COALESCE(:width,width),
+                final_quality=:quality WHERE owner_id=:o AND id=:id RETURNING *""",
+                length=inches(length, unit),
+                width=inches(width, unit) if width else None,
+                quality=quality,
+                o=owner.id,
+                id=item["id"],
+            )
+
     def _lock(self, conn, owner, leaf):
         record = one(
             conn,

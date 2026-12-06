@@ -36,7 +36,7 @@ document.addEventListener("click", (event) => {
   const route = event.target.closest("[data-journal-route]");
   if (route) {
     if (["collection", "species", "pot", "plant", "leaf", "log_leaf", "propagation"].includes(route.dataset.journalRoute)) {
-      for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_photo")) {
+      for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_hardened, #collection_photo")) {
         form.hidden = true;
         form.open = false;
       }
@@ -57,10 +57,13 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-collection-form]");
   if (!button) return;
 
+  if (button.dataset.collectionForm === "collection_hardened") {
+    Shiny.setInputValue("historical_form", crypto.randomUUID(), {priority:"event"});
+  }
   const menu = document.getElementById("collection_add");
   if (menu) menu.open = false;
 
-  for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_photo")) {
+  for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_hardened, #collection_photo")) {
     const selected = form.id === button.dataset.collectionForm;
     form.hidden = !selected;
     form.open = selected;
@@ -79,6 +82,15 @@ document.addEventListener("keydown", (event) => {
 
 Shiny.addCustomMessageHandler("leaflab.closePlantForm", (_message) => {
   const form = document.getElementById("collection_plant");
+  if (form) {
+    form.open = false;
+    form.hidden = true;
+  }
+});
+
+
+Shiny.addCustomMessageHandler("leaflab.closeHistoricalForm", (_message) => {
+  const form = document.getElementById("collection_hardened");
   if (form) {
     form.open = false;
     form.hidden = true;

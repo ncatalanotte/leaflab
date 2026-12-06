@@ -2,6 +2,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4, uuid5
 
@@ -508,3 +509,43 @@ def test_width_units_and_width_only_corrections_preserve_length_and_damage(servi
         at=now,
     )
     assert final["width"] == 3.5
+
+
+def test_hardened_history_records_dimensions_without_observations_or_forecasts(service):
+    owner = Owner(uuid4())
+    plant = service.create_plant(
+        owner, species="Anthurium synthetic", nickname="History"
+    )
+    original = service.start_leaf(owner, plant["id"], status="expanding")
+    request = uuid4()
+    fields = dict(length="30.48", width="15.24", unit="cm", request_id=request)
+    historical = service.log_hardened_leaf(owner, plant["id"], **fields)
+    assert (
+        service.log_hardened_leaf(owner, plant["id"], **fields)["id"]
+        == historical["id"]
+    )
+    assert historical["status"] == "hardened"
+    assert historical["final"] == 12
+    assert historical["width"] == 6
+    assert historical["emergence"] is None and historical["hardened_at"] is None
+    assert not historical["reference_eligible"]
+    assert service.get_active_measurements(owner, historical["id"]) == []
+    assert service.get_forecast_history(owner, historical["id"]) == []
+    revised = service.correct_hardened_dimensions(
+        owner,
+        historical["id"],
+        length="12.5",
+        width="",
+        unit="in",
+        quality="approximate",
+    )
+    assert revised["final"] == Decimal("12.5") and revised["width"] == 6
+    assert revised["hardened_at"] is None
+    assert (
+        next(
+            row
+            for row in service.leaves(owner, plant["id"])
+            if row["id"] == original["id"]
+        )["status"]
+        == "expanding"
+    )

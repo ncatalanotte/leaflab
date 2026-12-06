@@ -280,6 +280,17 @@ def server(input, output, session):
         elif destination == "history" and selected_leaf():
             ui.update_navset("navigation", selected="History")
             return
+        elif (
+            destination in {"cut_off", "undo_cut_off"}
+            and value
+            and value == selected_leaf()
+        ):
+            cut_off = destination == "cut_off"
+            action(
+                lambda owner: service.set_leaf_cut_off(owner, value, cut_off=cut_off),
+                "Leaf marked as cut off." if cut_off else "Cut-off mark removed.",
+            )
+            return
         elif destination == "measurement" and selected_leaf():
             ui.update_navset("navigation", selected="Log")
             return
@@ -1047,9 +1058,13 @@ def server(input, output, session):
         return all_leaves(service.engine, identity.owner())
 
     @reactive.calc
-    def active_items():
+    def blade_readings():
         revision.get()
-        return expanding_leaves(service.engine, identity.owner())
+        return expanding_leaves(service.engine, identity.owner(), include_cut_off=True)
+
+    @reactive.calc
+    def active_items():
+        return [item for item in blade_readings() if not item["cut_off"]]
 
     @render.ui
     def active_checklist():
@@ -1569,7 +1584,11 @@ def server(input, output, session):
             earlier = []
             active_status = {"expanding", "pre_emergence"}
             for leaf in leaves():
-                group = active if leaf["status"] in active_status else earlier
+                group = (
+                    active
+                    if leaf["status"] in active_status and not leaf["cut_off"]
+                    else earlier
+                )
                 emergence_pot = pot_at_emergence(leaf)
                 group.append(
                     route_button(
@@ -1578,8 +1597,12 @@ def server(input, output, session):
                                 f"Leaf {leaf['number']}", class_="leaf-record-title"
                             ),
                             ui.span(
-                                leaf["status"].replace("_", " ").capitalize(),
-                                class_="plant-phase",
+                                "Cut off"
+                                if leaf["cut_off"]
+                                else leaf["status"].replace("_", " ").capitalize(),
+                                class_="plant-phase leaf-cut-off"
+                                if leaf["cut_off"]
+                                else "plant-phase",
                             ),
                             ui.span(
                                 ui.span(
@@ -1817,7 +1840,7 @@ def server(input, output, session):
         for leaf in owned_leaves():
             by_plant.setdefault(leaf["plant_id"], []).append(leaf)
         readings_by_plant = {}
-        for reading in active_items():
+        for reading in blade_readings():
             readings_by_plant.setdefault(reading["plant_id"], []).append(reading)
 
         def specimen_cards(specimens):
@@ -1836,11 +1859,11 @@ def server(input, output, session):
                     if counts[item["nickname"].casefold()] > 1
                     else item["nickname"]
                 )
-                active_readings = readings_by_plant.get(key, [])
+                blade_observations = readings_by_plant.get(key, [])
                 active_dashboards = {
                     row["number"]: service.get_dashboard(owner, row["id"])
-                    for row in active_readings
-                    if row["last_length"]
+                    for row in blade_observations
+                    if row["last_length"] and not row["cut_off"]
                 }
                 cards.append(
                     ui.tags.article(
@@ -1874,7 +1897,7 @@ def server(input, output, session):
                                 else None,
                                 plate(
                                     plant_leaves,
-                                    active_readings,
+                                    blade_observations,
                                     card_name,
                                     {
                                         number: forecast_bands(data)
@@ -2540,6 +2563,21 @@ def server(input, output, session):
         if len(options) > 1:
             return ui.input_select("archive_forecast", "Forecast snapshot", options)
 
+    def cut_off_control(leaf):
+        cut_off = leaf["cut_off"]
+        return ui.tags.details(
+            ui.tags.summary("Leaf status"),
+            ui.p(
+                "Cut-off leaves keep their recorded dimensions and appear in yellow in Collection."
+            ),
+            route_button(
+                "Undo cut-off mark" if cut_off else "Mark as cut off",
+                "undo_cut_off" if cut_off else "cut_off",
+                value=str(leaf["id"]),
+                class_="btn",
+            ),
+        )
+
     @reactive.calc
     def dashboard_sections():
         if not signed_in():
@@ -2567,7 +2605,9 @@ def server(input, output, session):
         ):
             return ui.div(
                 ui.div(
-                    ui.h1(f"Leaf {leaf['number']} · Hardened"),
+                    ui.h1(
+                        f"Leaf {leaf['number']} · {'Cut off' if leaf['cut_off'] else 'Hardened'}"
+                    ),
                     route_button("Leaf history", "history"),
                     class_="page-heading",
                 ),
@@ -2623,6 +2663,7 @@ def server(input, output, session):
                         class_="primary",
                     ),
                 ),
+                cut_off_control(leaf),
                 class_="historical-leaf-dashboard",
             ), None
         origin, initial, observed = elapsed(data)
@@ -2728,8 +2769,10 @@ def server(input, output, session):
                 ),
                 ui.div(
                     ui.span(
-                        f"Leaf {data['leaf']['number']} · {data['leaf']['status'].replace('_', ' ').capitalize()}",
-                        class_="phase-label",
+                        f"Leaf {leaf['number']} · {'Cut off' if leaf['cut_off'] else leaf['status'].replace('_', ' ').capitalize()}",
+                        class_="phase-label leaf-cut-off"
+                        if leaf["cut_off"]
+                        else "phase-label",
                     ),
                     route_button(
                         "Add measurement", "measurement", class_="btn primary"
@@ -2741,7 +2784,13 @@ def server(input, output, session):
             ),
             ui.div(
                 ui.tags.article(
-                    ui.h2("Remaining blade length" if remaining else "Current length"),
+                    ui.h2(
+                        "Last measured length"
+                        if leaf["cut_off"]
+                        else "Remaining blade length"
+                        if remaining
+                        else "Current length"
+                    ),
                     ui.div(
                         fmt(float(remaining["length_in"]), " in")
                         if remaining
@@ -2834,11 +2883,12 @@ def server(input, output, session):
                             class_="forecast forecast-next",
                         ),
                     )
-                    if not damage_cards
+                    if not damage_cards and (not leaf["cut_off"] or archived)
                     else ()
                 ),
                 class_="headlines",
             ),
+            cut_off_control(leaf),
         )
         metrics_view = ui.TagList(
             ui.div(
@@ -2903,7 +2953,12 @@ def server(input, output, session):
                                 if origin and current.get("plateau") is not None
                                 else "—",
                             ),
-                            ("Current phase", data["leaf"]["status"].replace("_", " ")),
+                            (
+                                "Current phase",
+                                "Cut off"
+                                if leaf["cut_off"]
+                                else leaf["status"].replace("_", " "),
+                            ),
                         )
                     ],
                     class_="metrics",
@@ -2911,7 +2966,7 @@ def server(input, output, session):
                 ui.p(
                     "Recent measurements suggest stable length. Confirm the lifecycle change in Log."
                 )
-                if stable_hint and data["leaf"]["status"] == "expanding"
+                if stable_hint and leaf["status"] == "expanding" and not leaf["cut_off"]
                 else None,
                 class_="panel metrics-panel",
             ),
@@ -2919,7 +2974,9 @@ def server(input, output, session):
                 ui.tags.summary("Retry or choose a future target"),
                 datetime_field("next_target", "Future local target (optional)"),
                 ui.input_action_button("retry", "Calculate forecast"),
-            ),
+            )
+            if not leaf["cut_off"]
+            else None,
         )
 
         return overview, metrics_view
@@ -3495,7 +3552,7 @@ def server(input, output, session):
             generations.append(
                 (
                     leaf["number"],
-                    leaf["status"],
+                    "Cut off" if leaf["cut_off"] else leaf["status"],
                     date(leaf["emergence"], zone()),
                     fmt(initial),
                     fmt(final),

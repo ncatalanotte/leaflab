@@ -110,6 +110,20 @@ class Service:
                 conn, owner, "leaves", "AND plant_id=:p ORDER BY number DESC", p=plant
             )
 
+    def set_leaf_cut_off(self, owner, leaf, *, cut_off):
+        with transaction(self.engine, owner) as conn:
+            item = one(
+                conn,
+                """UPDATE leaflab.leaves SET cut_off=:cut_off
+                WHERE owner_id=:o AND id=:l RETURNING *""",
+                cut_off=cut_off,
+                o=owner.id,
+                l=leaf,
+            )
+            if not item:
+                raise DomainError("Select a leaf")
+            return item
+
     def start_leaf(
         self,
         owner,
@@ -146,7 +160,9 @@ class Service:
                 not override
                 and status in {"pre_emergence", "expanding"}
                 and any(
-                    leaf["status"] in {"pre_emergence", "expanding"} for leaf in leaves
+                    leaf["status"] in {"pre_emergence", "expanding"}
+                    and not leaf["cut_off"]
+                    for leaf in leaves
                 )
             ):
                 raise DomainError(
@@ -610,7 +626,8 @@ class Service:
             item = self._lock(conn, owner, leaf)
             actual, damaged = split_at_damage(self._active(conn, owner, leaf))
             if (
-                damaged
+                item["cut_off"]
+                or damaged
                 or not actual
                 or item["status"] in {"aborted", "hardened", "pre_emergence"}
             ):
@@ -962,15 +979,16 @@ class Service:
                     else []
                 )
                 confirmed = leaf_rows[0]
-                remaining = remaining_forecast(
-                    damaged,
-                    damage_points,
-                    confirmed=confirmed["final"]
-                    if confirmed["stable_at"]
-                    and confirmed["stable_at"] >= damaged[-1]["observed_at"]
-                    and confirmed["status"] in {"length_stable", "hardened"}
-                    else None,
-                )
+                if not confirmed["cut_off"]:
+                    remaining = remaining_forecast(
+                        damaged,
+                        damage_points,
+                        confirmed=confirmed["final"]
+                        if confirmed["stable_at"]
+                        and confirmed["stable_at"] >= damaged[-1]["observed_at"]
+                        and confirmed["status"] in {"length_stable", "hardened"}
+                        else None,
+                    )
             revision_ids = [str(row["id"]) for row in actual]
             runs = {
                 row["id"]: row
@@ -991,7 +1009,7 @@ class Service:
                 ),
                 None,
             )
-            if damaged:
+            if damaged or leaf_rows[0]["cut_off"]:
                 current = None
             if (
                 current

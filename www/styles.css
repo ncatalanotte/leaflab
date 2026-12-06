@@ -681,6 +681,14 @@ details[open] > summary { margin-bottom: 0.75rem; }
 
 .plate-growing-row { fill: #e6eee1; }
 .plate-growing-label { fill: var(--forest-dark); font-weight: 700; }
+.plate-cut-off-row { fill: #fff0b3; stroke: #b88a32; stroke-width: 1; }
+.plate-cut-off-label { fill: #63450a; font-weight: 700; }
+.leaf-cut-off {
+  color: #63450a;
+  background: #fff0b3;
+  border-radius: .25rem;
+  padding: .2rem .35rem;
+}
 .plate-approximate { fill: #f0f3eb; stroke: var(--forest); stroke-dasharray: 1 2; }
 
 .plate-band { stroke: var(--paper); stroke-width: .4; }

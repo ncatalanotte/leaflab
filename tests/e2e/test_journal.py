@@ -116,6 +116,37 @@ def test_mobile_journal(page):
     ).to_be_visible()
     expect(page.locator(".historical-leaf-dashboard")).to_contain_text("12.00 in")
     expect(page.locator(".historical-leaf-dashboard")).to_contain_text("6.00 in")
+    open_details(page, "Leaf status")
+    page.get_by_role("button", name="Mark as cut off", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Leaf 2 · Cut off", exact=True)
+    ).to_be_visible()
+    page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+    group = page.locator(".species-disclosure").filter(
+        has=page.get_by_role(
+            "button", name=f"Open {nickname}", exact=True, include_hidden=True
+        )
+    )
+    group.locator("summary[data-species-key]").click()
+    specimen = group.locator(".specimen-card").filter(
+        has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
+    )
+    highlight = specimen.locator(".plate-cut-off-row")
+    expect(highlight).to_have_count(1)
+    expect(highlight).to_have_css("fill", "rgb(255, 240, 179)")
+    expect(specimen.locator(".plate-growing-row")).to_have_count(1)
+    expect(
+        specimen.locator('path[data-length-in="12.0"][data-width-in="6.0"]')
+    ).to_have_count(1)
+    page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
+    cutoff_leaf = page.get_by_role("button", name="Open Leaf 2", exact=True)
+    expect(cutoff_leaf).to_contain_text("Cut off")
+    cutoff_leaf.click()
+    open_details(page, "Leaf status")
+    page.get_by_role("button", name="Undo cut-off mark", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Leaf 2 · Hardened", exact=True)
+    ).to_be_visible()
     page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()

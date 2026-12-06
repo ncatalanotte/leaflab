@@ -53,7 +53,7 @@ def forecast_evidence(history, actual):
 
 
 def record_forecast(conn, owner, leaf, actual):
-    if not leaf["emergence"] or leaf["status"] != "expanding":
+    if leaf["cut_off"] or not leaf["emergence"] or leaf["status"] != "expanding":
         return
     history = rows(
         conn,
@@ -200,7 +200,7 @@ class Field:
                     conn.execute(
                         text("""UPDATE leaflab.leaves SET status='aborted',
                         reference_eligible=false WHERE owner_id=:o AND id=:l
-                        AND status IN ('pre_emergence','expanding')"""),
+                        AND NOT cut_off AND status IN ('pre_emergence','expanding')"""),
                         {"o": owner.id, "l": leaf},
                     )
             if values.get("photo"):

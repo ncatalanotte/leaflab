@@ -549,3 +549,50 @@ def test_hardened_history_records_dimensions_without_observations_or_forecasts(s
         )["status"]
         == "expanding"
     )
+
+
+def test_cut_off_leaf_keeps_its_measurements_and_archived_forecasts(service):
+    from leaflab.insights import expanding_leaves
+
+    owner = Owner(uuid4())
+    plant = service.create_plant(
+        owner, species="Anthurium synthetic", nickname="Cut-off test"
+    )
+    now = datetime.now(UTC)
+    leaf = service.start_leaf(
+        owner, plant["id"], emergence=now - timedelta(days=4), initial="7"
+    )
+    leaf_id = leaf["id"]
+    service.save_measurement(
+        owner,
+        leaf_id,
+        observed_at=now - timedelta(days=2),
+        original="9",
+        width="4",
+        unit="in",
+        request_id=uuid4(),
+    )
+    forecast = service.run_forecast(
+        owner, leaf_id, "UTC", target=now + timedelta(days=1)
+    )
+    before = service.get_active_measurements(owner, leaf_id)
+
+    with pytest.raises(DomainError):
+        service.set_leaf_cut_off(Owner(uuid4()), leaf_id, cut_off=True)
+    cut = service.set_leaf_cut_off(owner, leaf_id, cut_off=True)
+    assert cut["cut_off"] and cut["status"] == "expanding"
+    assert service.get_active_measurements(owner, leaf_id) == before
+    assert expanding_leaves(service.engine, owner) == []
+    (reading,) = expanding_leaves(service.engine, owner, include_cut_off=True)
+    assert (reading["last_length"], reading["last_width"]) == (9, 4)
+    assert service.run_forecast(owner, leaf_id, "UTC") is None
+    assert service.get_dashboard(owner, leaf_id)["current"] is None
+    assert (
+        service.get_dashboard(owner, leaf_id, str(forecast["id"]))["current"]
+        == forecast
+    )
+
+    other = service.start_leaf(owner, plant["id"])
+    assert other["number"] == 2
+    assert not service.set_leaf_cut_off(owner, leaf_id, cut_off=False)["cut_off"]
+    assert service.get_dashboard(owner, leaf_id)["current"] == forecast

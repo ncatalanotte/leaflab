@@ -50,6 +50,8 @@ def trial_points(trial, leaves, records):
 
 
 def next_measurement(leaf, actual, now=None):
+    if leaf.get("cut_off"):
+        return "This leaf is cut off and has no pending expansion measurement."
     now = now or datetime.now(UTC)
     if leaf["status"] == "pre_emergence":
         return "Record emergence and a starting length when the blade appears."

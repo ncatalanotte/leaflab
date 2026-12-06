@@ -23,14 +23,13 @@ def blade_rows(leaves, active):
                 )
             )
         elif (reading := readings.get(leaf["id"])) and reading["last_length"]:
+            phase = "Last measured" if leaf.get("cut_off") else "Expanding"
             result.append(
                 (
                     leaf["number"],
                     float(reading["last_length"]),
                     float(reading["last_width"]) if reading.get("last_width") else None,
-                    "Expanding · remaining blade"
-                    if reading.get("damaged")
-                    else "Expanding",
+                    f"{phase} · remaining blade" if reading.get("damaged") else phase,
                 )
             )
     return result
@@ -71,6 +70,7 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
         return ui.p("Record a leaf length to see its blade here.", class_="plate-note")
 
     forecasts = forecasts or {}
+    cut_off_leaves = {leaf["number"] for leaf in leaves if leaf.get("cut_off")}
     longest = max(row[1] for row in rows)
     base = 53
     blade_height = 156
@@ -82,6 +82,7 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
         tip = base + length * scale
         breadth = width * scale if width else min(32, length * scale * 0.28)
         expanding = status.startswith("Expanding")
+        cut_off = number in cut_off_leaves
         lane = max(87 if expanding else 76, breadth + 16)
         middle = x + lane / 2
         half = breadth / 2
@@ -92,7 +93,7 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
             f"Q {middle + half} {lobe + (tip - lobe) * 0.51} {middle + half} {lobe} "
             f"Q {middle + half} {base} {middle} {base} Z"
         )
-        if expanding:
+        if expanding or cut_off:
             graphic.append(
                 ui.Tag(
                     "rect",
@@ -102,7 +103,9 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
                         "width": lane - 4,
                         "height": tip + 7,
                         "rx": 5,
-                        "class": "plate-growing-row",
+                        "class": "plate-cut-off-row"
+                        if cut_off
+                        else "plate-growing-row",
                     },
                 )
             )
@@ -126,9 +129,11 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
                         "text-anchor": "middle",
                         "class": "plate-measurement plate-growing-label"
                         if expanding
+                        else "plate-measurement plate-cut-off-label"
+                        if cut_off
                         else "plate-measurement",
                     },
-                    "EXPANDING" if expanding else status,
+                    "CUT OFF" if cut_off else "EXPANDING" if expanding else status,
                 ),
                 ui.Tag(
                     "text",
@@ -146,7 +151,7 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
                     {
                         "d": shape,
                         "class": "plate-latest"
-                        if expanding
+                        if expanding or status.startswith("Last measured")
                         else "plate-approximate"
                         if status == "Approx. final"
                         else "plate-final",
@@ -252,6 +257,7 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
         y += 38 + ((len(labels) + columns - 1) // columns) * 14
     summary = "; ".join(
         f"Leaf {n}, {length:.2f} inches, {status.lower()}"
+        + (", cut off" if n in cut_off_leaves else "")
         for n, length, _, status in rows
     )
     height = y + 8

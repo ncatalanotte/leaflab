@@ -9,7 +9,7 @@ def all_leaves(engine, owner):
     with transaction(engine, owner) as conn:
         return rows(
             conn,
-            """SELECT l.id, l.plant_id, l.number, l.status, l.emergence, l.final, l.width, l.final_quality, l.stable_at,
+            """SELECT l.id, l.plant_id, l.number, l.status, l.emergence, l.final, l.width, l.final_quality, l.stable_at, l.cut_off,
             p.nickname, p.species, p.archived
             FROM leaflab.leaves l JOIN leaflab.plants p
                 ON p.id=l.plant_id AND p.owner_id=l.owner_id
@@ -18,12 +18,12 @@ def all_leaves(engine, owner):
         )
 
 
-def expanding_leaves(engine, owner, now=None):
+def expanding_leaves(engine, owner, now=None, *, include_cut_off=False):
     now = now or datetime.now(UTC)
     with transaction(engine, owner) as conn:
         items = rows(
             conn,
-            """SELECT l.id, l.plant_id, l.number, p.nickname,
+            """SELECT l.id, l.plant_id, l.number, l.cut_off, p.nickname,
             latest.observed_at AS last_at, latest.length_in AS last_length, latest.width_in AS last_width,
             EXISTS (SELECT 1 FROM leaflab.measurements damage WHERE damage.owner_id=l.owner_id
                 AND damage.leaf_id=l.id AND damage.current AND NOT damage.voided
@@ -40,9 +40,13 @@ def expanding_leaves(engine, owner, now=None):
                 WHERE m.owner_id=l.owner_id AND m.leaf_id=l.id AND m.current AND NOT m.voided
                 ORDER BY m.observed_at DESC LIMIT 1
             ) latest ON true
-            WHERE l.owner_id=:owner AND l.status='expanding' AND NOT p.archived
+            WHERE l.owner_id=:owner AND (
+                (l.status='expanding' AND NOT p.archived AND NOT l.cut_off)
+                OR (:include_cut_off AND l.cut_off)
+            )
             ORDER BY latest.observed_at NULLS FIRST,p.nickname,l.number""",
             owner=owner.id,
+            include_cut_off=include_cut_off,
         )
     for item in items:
         item["attention"] = (

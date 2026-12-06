@@ -12,6 +12,7 @@ from sqlalchemy import text
 from .db import insert, one, rows, transaction
 from .domain import DomainError, inches, local_time, split_at_damage
 from .field import record_forecast
+from .leaf_trace import repaint_trace
 from .model import Reference
 from .model_v2 import VERSION, forecast
 from .remaining import remaining_forecast
@@ -124,6 +125,18 @@ class Service:
             if not item:
                 raise DomainError("Select a leaf")
             return item
+
+    def paint_leaf_trace(self, owner, leaf, payload):
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            if item["blade_shape"] != "photo" or not item["blade_trace"]:
+                raise DomainError("Choose a leaf with a saved photo trace.")
+            trace = repaint_trace(item["blade_trace"], payload)
+            conn.execute(
+                text("""UPDATE leaflab.leaves SET blade_trace=CAST(:trace AS jsonb)
+                        WHERE owner_id=:owner AND id=:leaf"""),
+                dict(trace=json_data(trace), owner=owner.id, leaf=item["id"]),
+            )
 
     def set_leaf_fenestrations(self, owner, leaf, *, left, right):
         with transaction(self.engine, owner) as conn:

@@ -63,21 +63,27 @@ function initialize(editor) {
   const prefix = editor.dataset.leafOutline;
   const canvas = editor.querySelector("canvas");
   const context = canvas.getContext("2d");
+  const saved = editor.dataset.savedTrace ? JSON.parse(editor.dataset.savedTrace) : null;
   // Keep the photo picker outside Shiny's automatic file-upload binding.
   const file = document.createElement("input");
   file.type = "file";
   file.accept = "image/jpeg,image/png,image/webp";
   file.hidden = true;
-  editor.querySelector("[data-outline-file-host]").attachShadow({mode: "open"}).append(file);
-  editor.querySelector("[data-choose-outline-photo]").addEventListener("click", () => file.click());
-  const mode = editor.querySelector("select");
+  editor.querySelector("[data-outline-file-host]")?.attachShadow({mode: "open"}).append(file);
+  editor.querySelector("[data-choose-outline-photo]")?.addEventListener("click", () => file.click());
+  const mode = editor.querySelector(`#${prefix}-outline-tool`);
   const status = editor.querySelector("[role=status]");
   const confirm = editor.querySelector("[data-confirm-outline]");
   const reset = editor.querySelector("[data-reset-outline]");
   const brush = editor.querySelector("input[type=range]");
   const shade = document.createElement("canvas");
   const paintTools = editor.querySelector("[data-variegation-tools]");
-  const paintMode = paintTools.querySelector("select");
+  const paintMode = paintTools.querySelector("[data-paint-mode]");
+  const colorChoice = paintTools.querySelector("[data-paint-color]");
+  colorChoice.addEventListener("change", () => {
+    if (!saved) clearConfirmation();
+    render();
+  });
   const edit = editor.querySelector("[data-edit-outline]");
   const modeLabel = editor.querySelector(`label[for="${prefix}-outline-tool"]`);
   const suggestion = editor.querySelector("[data-fenestration-suggestion]");
@@ -90,7 +96,7 @@ function initialize(editor) {
     suggestedCounts = null;
   }
 
-  editor.querySelector("[data-use-fenestrations]").addEventListener("click", () => {
+  editor.querySelector("[data-use-fenestrations]")?.addEventListener("click", () => {
     if (!suggestedCounts) return;
     const fields = document.getElementById(`${prefix}_fenestration_fields`);
     fields.open = true;
@@ -108,24 +114,27 @@ function initialize(editor) {
   }
 
   function render() {
-    confirm.disabled = busy || !mask || !attachment || !tip;
+    confirm.disabled = busy || !mask || (!saved && (!attachment || !tip));
     const painting = painted != null;
-    mode.hidden = modeLabel.hidden = painting;
-    paintTools.hidden = edit.hidden = !painting;
-    confirm.textContent = painting ? "Confirm variegation" : "Confirm outline";
+    if (mode) mode.hidden = modeLabel.hidden = painting;
+    paintTools.hidden = !painting;
+    paintMode.disabled = !colorChoice.value;
+    if (edit) edit.hidden = !painting;
+    confirm.textContent = saved ? "Save variegation" : painting ? "Confirm variegation" : "Confirm outline";
     if (!image) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     if (mask) {
       const overlay = new ImageData(canvas.width, canvas.height);
-      const color = variegationColor.match(/[a-f0-9]{2}/gi)?.map(hex => parseInt(hex, 16)) ?? [244, 239, 215];
+      const color = colorChoice.value.match(/[a-f0-9]{2}/gi)?.map(hex => parseInt(hex, 16)) ?? [244, 239, 215];
       const paintColor = [...color, 235];
       mask.forEach((value, i) => {
         if (!value) return;
         const x = i % canvas.width, y = Math.floor(i / canvas.width);
         const fleck = (x + 3 * Math.floor(y / 7)) % 9 < 3 && y % 7 < 3;
-        if (painted?.[i] === 1 || (painted?.[i] === 2 && fleck)) {
+        if (colorChoice.value && (painted?.[i] === 1 || (painted?.[i] === 2 && fleck))) {
           overlay.data.set(paintColor, i * 4);
-        } else {
+        } else if (!saved) {
           overlay.data.set([54, 218, 159, painting ? 55 : 100], i * 4);
         }
       });
@@ -146,6 +155,41 @@ function initialize(editor) {
     if (tip) mark(tip, "#a6dcff");
   }
 
+  function loadSavedTrace() {
+    const top = -saved.lobe_height;
+    const span = 1 + (saved.tip_overhang ?? 0) - top;
+    const aspect = saved.width_ratio / span;
+    canvas.width = shade.width = Math.max(1, Math.round(256 * Math.min(1, aspect)));
+    canvas.height = shade.height = Math.max(1, Math.round(256 * Math.min(1, 1 / aspect)));
+    image = document.createElement("canvas");
+    image.width = canvas.width;
+    image.height = canvas.height;
+    const raster = image.getContext("2d", {willReadFrequently: true});
+    const rasterize = path => {
+      raster.resetTransform();
+      raster.clearRect(0, 0, canvas.width, canvas.height);
+      const scaleY = canvas.height / span;
+      raster.setTransform(canvas.width, 0, 0, scaleY, 0, -top * scaleY);
+      raster.fillStyle = "#427254";
+      raster.fill(new Path2D(path), "evenodd");
+      return raster.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    const blade = rasterize(saved.path);
+    const layer = saved.variegation ?? {};
+    const solid = layer.solid ? rasterize(layer.solid) : null;
+    const speckled = layer.speckled ? rasterize(layer.speckled) : null;
+    mask = Uint8Array.from({length: canvas.width * canvas.height}, (_, i) => Number(blade[i * 4 + 3] > 90));
+    painted = Uint8Array.from(mask, (value, i) => {
+      if (!value) return 0;
+      const alpha = i * 4 + 3;
+      return speckled?.[alpha] > 90 ? 2 : solid?.[alpha] > 90 ? 1 : 0;
+    });
+    rasterize(saved.path);
+    colorChoice.value = layer.color || "";
+    canvas.hidden = false;
+    render();
+  }
+
   function clear() {
     generation++;
     hideSuggestion();
@@ -156,6 +200,7 @@ function initialize(editor) {
     busy = drawing = false;
     canvas.hidden = true;
     mode.value = "keep";
+    colorChoice.value = "";
     file.value = "";
     clearConfirmation();
     status.textContent = "Choose a photo showing the full leaf.";
@@ -266,7 +311,11 @@ function initialize(editor) {
 
   canvas.addEventListener("pointerdown", event => {
     if (!image || busy || drawing) return;
-    clearConfirmation();
+    if (painted && !colorChoice.value) {
+      status.textContent = "Choose a variegation color before painting.";
+      return;
+    }
+    if (!saved) clearConfirmation();
     if (!painted) hideSuggestion();
     const point = position(event);
     if (painted || mode.value === "paint" || mode.value === "erase") {
@@ -289,16 +338,27 @@ function initialize(editor) {
     drawing = false;
     previousPoint = null;
   });
-  edit.addEventListener("click", () => {
+  edit?.addEventListener("click", () => {
     painted = null;
     hideSuggestion();
     clearConfirmation();
     status.textContent = "Review the outline and confirm it again to repaint variegation.";
     render();
   });
-  reset.addEventListener("click", clear);
+  reset?.addEventListener("click", clear);
   confirm.addEventListener("click", () => {
-    if (!mask || !attachment || !tip || busy) return;
+    if (!mask || busy) return;
+    if (saved) {
+      Shiny.setInputValue(`${prefix}_confirmed_leaf_trace`, {
+        leaf: editor.dataset.leafId,
+        width: canvas.width,
+        height: canvas.height,
+        color: colorChoice.value,
+        variegation: btoa(String.fromCharCode(...painted)),
+      }, {priority: "event"});
+      return;
+    }
+    if (!attachment || !tip) return;
     if (!painted) {
       suggestedCounts = fenestrationSuggestion(mask, canvas.width, canvas.height, attachment, tip);
       if (suggestedCounts) {
@@ -308,10 +368,12 @@ function initialize(editor) {
         suggestion.hidden = false;
       }
     }
-    if (variegationColor && !painted) {
+    if (!painted) {
+      colorChoice.value = variegationColor;
       painted = new Uint8Array(mask.length);
-      status.textContent = "Paint the variegated areas with Solid or Speckled. Confirm with no paint if this leaf is all green.";
+      status.textContent = "Choose a color, then paint with Solid or Speckled. You can confirm without painting.";
       render();
+      colorChoice.focus();
       return;
     }
     const ratio = Math.min(1, 256 / Math.max(canvas.width, canvas.height));
@@ -330,16 +392,25 @@ function initialize(editor) {
     }
     const scale = ([x, y]) => [x * width / canvas.width, y * height / canvas.height];
     Shiny.setInputValue(`${prefix}_confirmed_leaf_trace`, {
-      width, height, mask: btoa(String.fromCharCode(...sampled)),
+      width, height, color: colorChoice.value, mask: btoa(String.fromCharCode(...sampled)),
       attachment: scale(attachment), tip: scale(tip),
       ...(sampledPaint && {variegation: btoa(String.fromCharCode(...sampledPaint))}),
     }, {priority: "event"});
     status.textContent = painted
-      ? "Variegation confirmed. Save the new leaf to keep it."
-      : "Outline confirmed. Save the new leaf to keep it.";
+      ? "Variegation confirmed. Save the leaf to keep it."
+      : "Outline confirmed. Save the leaf to keep it.";
   });
-  clear();
-  editor.addEventListener("leaflab-reset-outline", clear);
+  if (saved) {
+    const disclosure = editor.closest("details");
+    const load = () => {
+      if (disclosure.open && !image) loadSavedTrace();
+    };
+    disclosure.addEventListener("toggle", load);
+    load();
+  } else {
+    clear();
+    editor.addEventListener("leaflab-reset-outline", clear);
+  }
 }
 
 function bindEditors() {

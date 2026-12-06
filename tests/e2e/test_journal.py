@@ -544,7 +544,7 @@ def test_paint_variegated_monstera_trace(page):
     page.get_by_label("Scientific name").fill("Monstera deliciosa")
     nickname = f"Paint test {uuid4().hex[:8]}"
     page.get_by_label("Nickname").fill(nickname)
-    page.locator("#plant_variegation").select_option("White variegation")
+    page.locator("#plant_variegation").select_option("Unknown")
     page.get_by_role("button", name="Add plant").click()
     expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
     page.locator("#collection_add summary").click()
@@ -573,6 +573,7 @@ def test_paint_variegated_monstera_trace(page):
     expect(page.locator("#new_fenestrations_right")).to_have_value("2")
     page.locator("#new_fenestrations_left").fill("0")
     size.fill("10")
+    new_form.get_by_label("Variegation color").select_option("#f4d77f")
     brushes = new_form.get_by_label("Variegation brush")
     expect(brushes).to_be_visible()
     canvas.click(position={"x": 60, "y": 47})
@@ -588,7 +589,9 @@ def test_paint_variegated_monstera_trace(page):
     card = page.locator(".specimen-card").filter(
         has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
     )
-    expect(card.locator('path[data-variegation="solid"]')).to_be_visible()
+    expect(card.locator('path[data-variegation="solid"]')).to_have_attribute(
+        "fill", "#f4d77f"
+    )
     expect(card.locator('path[data-variegation="speckled"]')).to_be_visible()
     card.get_by_role("button", name="Open Leaf 1, photo outline", exact=True).click()
     counts = page.locator("summary").get_by_text(
@@ -602,8 +605,18 @@ def test_paint_variegated_monstera_trace(page):
         page.get_by_text("Fenestration counts · Left 0 · Right —", exact=True)
     ).to_be_visible()
 
+    page.get_by_text("Edit traced variegation", exact=True).click()
+    editor = page.locator('[data-leaf-outline="edit"]')
+    expect(editor.locator("canvas")).to_be_visible()
+    editor.get_by_label("Variegation color").select_option("#bde5b5")
+    editor.get_by_role("button", name="Save variegation").click()
+    expect(page.locator("#notice")).to_have_text("Leaf variegation saved.")
+
     page.get_by_role("button", name="LeafLab Collection", exact=True).click()
     page.locator("summary[data-species-key='monstera deliciosa']").click()
+    expect(card.locator('path[data-variegation="solid"]')).to_have_attribute(
+        "fill", "#bde5b5"
+    )
     page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
     expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
     page.locator("#collection_add summary").click()
@@ -618,6 +631,8 @@ def test_paint_variegated_monstera_trace(page):
         form.get_by_label("Trace tool").select_option(tool)
         canvas.click(position={"x": 60, "y": y})
     form.get_by_role("button", name="Confirm outline").click()
+    form.get_by_label("Variegation color").select_option("#f4efd7")
+    canvas.click(position={"x": 60, "y": 60})
     form.get_by_role("button", name="Confirm variegation").click()
     form.get_by_label("Final blade length").fill("8")
     form.get_by_label("Final blade width").fill("5")

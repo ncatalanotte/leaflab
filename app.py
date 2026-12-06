@@ -50,7 +50,7 @@ from leaflab.insights import (
     conditions,
     expanding_leaves,
 )
-from leaflab.leaf_trace import reviewed_trace
+from leaflab.leaf_trace import VARIEGATION_COLORS, reviewed_trace, selected_paint_color
 from leaflab.model import curve, metrics
 from leaflab.model_v2 import VERSION as FORECAST_VERSION
 from leaflab.photos import Photos
@@ -183,6 +183,42 @@ def fenestration_fields(prefix, leaf=None):
     )
 
 
+def variegation_tools(prefix):
+    return ui.tags.div(
+        ui.tags.label("Variegation color", for_=f"{prefix}-variegation-color"),
+        ui.tags.select(
+            ui.tags.option("None recorded", value=""),
+            *(
+                ui.tags.option(label, value=color)
+                for label, color in VARIEGATION_COLORS.items()
+            ),
+            id=f"{prefix}-variegation-color",
+            class_="form-select",
+            data_paint_color="",
+        ),
+        ui.tags.label("Variegation brush", for_=f"{prefix}-variegation-tool"),
+        ui.tags.select(
+            ui.tags.option("Solid", value="solid"),
+            ui.tags.option("Speckled", value="speckled"),
+            ui.tags.option("Erase", value="erase"),
+            id=f"{prefix}-variegation-tool",
+            class_="form-select",
+            data_paint_mode="",
+        ),
+        hidden=True,
+        data_variegation_tools="",
+    )
+
+
+def trace_brush(prefix):
+    return ui.TagList(
+        ui.tags.label("Brush size", for_=f"{prefix}-outline-brush"),
+        ui.tags.input(
+            id=f"{prefix}-outline-brush", type="range", min=2, max=42, value=10
+        ),
+    )
+
+
 def leaf_outline_picker(prefix):
     return ui.TagList(
         ui.input_select(
@@ -223,24 +259,8 @@ def leaf_outline_picker(prefix):
                     id=f"{prefix}-outline-tool",
                     class_="form-select",
                 ),
-                ui.tags.div(
-                    ui.tags.label(
-                        "Variegation brush", for_=f"{prefix}-variegation-tool"
-                    ),
-                    ui.tags.select(
-                        ui.tags.option("Solid", value="solid"),
-                        ui.tags.option("Speckled", value="speckled"),
-                        ui.tags.option("Erase", value="erase"),
-                        id=f"{prefix}-variegation-tool",
-                        class_="form-select",
-                    ),
-                    hidden=True,
-                    data_variegation_tools="",
-                ),
-                ui.tags.label("Brush size", for_=f"{prefix}-outline-brush"),
-                ui.tags.input(
-                    id=f"{prefix}-outline-brush", type="range", min=2, max=42, value=10
-                ),
+                variegation_tools(prefix),
+                trace_brush(prefix),
                 ui.tags.canvas(hidden=True, aria_label="Leaf photo and trace preview"),
                 ui.tags.p(role="status"),
                 ui.tags.button(
@@ -2534,7 +2554,7 @@ def server(input, output, session):
         trace_id = f"{prefix}_confirmed_leaf_trace"
         payload = input[trace_id]() if trace_id in input else None
         trace = (
-            reviewed_trace(payload, variegation_color=variegation_color())
+            reviewed_trace(payload, variegation_color=selected_paint_color(payload))
             if outline == "photo"
             else None
         )
@@ -3298,6 +3318,42 @@ def server(input, output, session):
             "Fenestration counts saved.",
         )
 
+    @reactive.effect
+    @reactive.event(input.edit_confirmed_leaf_trace)
+    def save_trace_variegation():
+        payload = input.edit_confirmed_leaf_trace()
+        if not isinstance(payload, dict) or payload.get("leaf") != selected_leaf():
+            return
+        action(
+            lambda owner: service.paint_leaf_trace(owner, selected_leaf(), payload),
+            "Leaf variegation saved.",
+        )
+
+    def trace_variegation_control(leaf):
+        trace = leaf["blade_trace"]
+        if not trace:
+            return None
+        return ui.tags.details(
+            ui.tags.summary("Edit traced variegation"),
+            ui.p("Choose a color and paint the visible patches on the saved outline."),
+            ui.tags.div(
+                variegation_tools("edit"),
+                trace_brush("edit"),
+                ui.tags.canvas(hidden=True, aria_label="Saved blade trace"),
+                ui.tags.p(role="status"),
+                ui.tags.button(
+                    "Save variegation",
+                    type="button",
+                    class_="btn primary",
+                    data_confirm_outline="",
+                ),
+                data_saved_trace=json_data(trace),
+                data_leaf_id=str(leaf["id"]),
+                data_leaf_outline="edit",
+                class_="leaf-outline-editor",
+            ),
+        )
+
     def fenestration_control(leaf):
         left, right = (
             leaf[key] if leaf[key] is not None else "—"
@@ -3417,6 +3473,7 @@ def server(input, output, session):
                 )
                 if not leaf["cut_off"] or leaf["final"] is not None
                 else None,
+                trace_variegation_control(leaf),
                 fenestration_control(leaf),
                 cut_off_control(leaf),
                 class_="historical-leaf-dashboard",
@@ -3651,6 +3708,7 @@ def server(input, output, session):
                 ),
                 class_="headlines",
             ),
+            trace_variegation_control(leaf),
             fenestration_control(leaf),
             cut_off_control(leaf),
         )

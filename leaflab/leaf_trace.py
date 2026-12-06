@@ -13,6 +13,20 @@ MASK_LIMIT = 256
 INVALID = "Review the trace and mark the blade attachment and tip before saving."
 
 
+VARIEGATION_COLORS = {
+    "White / cream": "#f4efd7",
+    "Yellow": "#f4d77f",
+    "Mint": "#bde5b5",
+}
+
+
+def selected_paint_color(payload):
+    color = payload.get("color") if isinstance(payload, dict) else None
+    if color and color not in VARIEGATION_COLORS.values():
+        raise DomainError("Choose a supported variegation color.")
+    return color or None
+
+
 def _boundary_paths(mask):
     padded = np.pad(mask, 1)
     edges = {}
@@ -133,16 +147,57 @@ def reviewed_trace(payload, *, variegation_color=None):
         "tip_overhang": float(max(0, bottom - 1)),
     }
     if painted is not None:
-        layers = {}
-        for value, style in ((1, "solid"), (2, "speckled")):
-            paths = []
-            for points in _boundary_paths(blade & (painted == value)):
-                rel = points - origin
-                paths.append(np.column_stack((rel @ across, (rel @ along) / length)))
-            if sum(map(len, paths)) > 15000:
-                raise DomainError("Simplify the variegation painting before saving.")
-            if paths:
-                layers[style] = svg_path(paths)
-        if layers:
-            result["variegation"] = {"color": variegation_color, **layers}
+        layer = _painted_layer(
+            np.where(blade, painted, 0),
+            variegation_color,
+            lambda points: np.column_stack(
+                (
+                    ((points - origin) @ across - left) / breadth,
+                    (points - origin) @ along / length,
+                )
+            ),
+        )
+        if layer:
+            result["variegation"] = layer
+    return result
+
+
+def _painted_layer(painted, color, normalize):
+    layers = {}
+    for value, style in ((1, "solid"), (2, "speckled")):
+        loops = list(_boundary_paths(painted == value))
+        if sum(map(len, loops)) > 15000:
+            raise DomainError("Simplify the variegation painting before saving.")
+        if loops:
+            layers[style] = " ".join(
+                "M "
+                + " L ".join(f"{x:.4f} {y:.4f}" for x, y in normalize(points))
+                + " Z"
+                for points in loops
+            )
+    return {"color": color, **layers} if layers else None
+
+
+def repaint_trace(trace, payload):
+    """Replace paint in the saved coordinate system, preserving outline and dimensions."""
+    color = selected_paint_color(payload)
+    result = {key: value for key, value in trace.items() if key != "variegation"}
+    if not color:
+        return result
+    try:
+        width, height = payload["width"], payload["height"]
+        if any(type(n) is not int or not 1 <= n <= MASK_LIMIT for n in (width, height)):
+            raise ValueError
+        painted = _decode_layer(payload["variegation"], width, height, 2)
+    except (KeyError, TypeError, ValueError, binascii.Error) as exc:
+        raise DomainError("Review the variegation before saving.") from exc
+    top = -trace["lobe_height"]
+    span = 1 + trace.get("tip_overhang", 0) - top
+    layer = _painted_layer(
+        painted,
+        color,
+        lambda points: points * [1 / width, span / height] + [0, top],
+    )
+    if layer:
+        result["variegation"] = layer
     return result

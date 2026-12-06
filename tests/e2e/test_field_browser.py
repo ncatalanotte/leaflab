@@ -28,12 +28,13 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     service.complete_leaf(owner, leaf["id"], status="length_stable", final="8")
     page.set_viewport_size({"width": 390, "height": 844})
     failures = []
-    page.on("pageerror", lambda error: failures.append(str(error)))
+    page.on("pageerror", lambda error: failures.append(error.stack or str(error)))
     page.goto(url)
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
-    page.locator("#plant_select").select_option(str(plant["id"]))
+    page.get_by_role("button", name=f"Open {name}", exact=True).click()
+    page.get_by_role("button", name="Open Leaf 1", exact=True).click()
     page.get_by_role("tab", name="Field Lab").click()
     for tool, label in FEATURES.items():
         page.get_by_label("Tool", exact=True).select_option(tool)

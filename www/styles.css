@@ -195,24 +195,11 @@ a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visib
 .login-panel .shiny-input-container { width: 100%; }
 .login-panel #login { width: 100%; margin: 0.3rem 0 0.6rem; }
 
-.selection-bar,.selectors,.form-row {
+.form-row {
   display: flex;
   align-items: end;
   gap: 0.8rem;
 }
-
-.selection-bar {
-  justify-content: space-between;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  padding: 0.65rem 0.8rem;
-  border-radius: 0.75rem;
-}
-
-.selectors { flex: 1; min-width: 0; }
-.selectors .shiny-input-container { width: min(255px, 49%); min-width: 0; }
-.selection-bar .shiny-input-container,.selection-bar .btn { margin-bottom: 0; }
-.selection-bar .btn { white-space: nowrap; }
 
 .form-control,.form-select {
   min-height: 2.65rem;
@@ -230,12 +217,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visib
 .shiny-input-container label,.form-label {
   color: var(--ink);
   font-weight: 650;
-}
-
-.selection-bar label {
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
 }
 
 .form-check-input:checked {
@@ -480,9 +461,6 @@ details[open] > summary { margin-bottom: 0.75rem; }
   .login-image figcaption { padding: 0.7rem 1rem; }
   .login-panel { padding: 1.35rem; }
   .login-panel h1 { max-width: none; }
-  .selection-bar,.selectors { gap: 0.45rem; }
-  .selection-bar { padding: 0.45rem; }
-  .selection-bar .btn { padding-inline: 0.5rem; font-size: 0.78rem; }
   .nav-tabs { gap: 0.1rem; }
   .nav-tabs .nav-link { padding-inline: 0.45rem; font-size: 0.79rem; }
   .form-control,.form-select { font-size: 16px; }
@@ -499,6 +477,7 @@ details[open] > summary { margin-bottom: 0.75rem; }
 
 #growth_metrics:not(:empty) { padding-top: 1rem; }
 
+#dashboard:has(.dashboard-empty) ~ .chart-grid,
 #dashboard:has(.dashboard-empty) ~ .residual-panel { display: none; }
 
 .residual-panel { margin-top: 0.85rem; }
@@ -560,3 +539,77 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .field-photos img, .field-photos svg { width: 100%; max-height: 30rem; object-fit: contain; border-radius: .5rem; }
 .field-trace canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
 .field-trace button { margin: .5rem .5rem .5rem 0; }
+
+.journal-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .65rem;
+  margin-bottom: .4rem;
+}
+
+.journal-path {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .5rem;
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.journal-link {
+  color: var(--forest-dark);
+  border: none;
+  padding-inline: .2rem;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  white-space: normal;
+}
+
+.journal-path [aria-current="page"] { color: var(--ink); font-weight: 700; }
+.journal-bar #logout { flex: none; }
+.specimen-card { position: relative; }
+.specimen-open {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--forest-dark);
+  text-align: start;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.specimen-open::after { content: ""; position: absolute; inset: 0; border-radius: .8rem; }
+.specimen-open:focus-visible::after,
+.leaf-record:focus-visible { outline: 2px solid var(--forest); outline-offset: 3px; }
+.specimen-card:hover { border-color: var(--forest); }
+.specimen-card .plant-phase { margin: .65rem 0 0; }
+
+.leaf-index { margin-block: 1.2rem; }
+.leaf-records { display: grid; gap: .6rem; }
+.leaf-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(9rem, auto) auto;
+  align-items: center;
+  gap: .5rem 1rem;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: .8rem 1rem;
+  border-radius: .55rem;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--paper);
+  text-align: start;
+}
+.leaf-record:hover { border-color: var(--forest); }
+.leaf-record-title { color: var(--forest-dark); font: 600 1.3rem var(--serif); }
+.leaf-record-date { color: var(--muted); font-size: .82rem; }
+.record-arrow { grid-column: 4; color: var(--forest); font-size: 1.4rem; line-height: 1; }
+.leaf-dashboard-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+
+@media (max-width: 560px) {
+  .leaf-record { grid-template-columns: minmax(0, 1fr) auto auto; gap: .2rem .65rem; }
+  .leaf-record-date { grid-row: 2; grid-column: 1 / 3; }
+  .record-arrow { grid-row: 1 / 3; grid-column: 3; }
+  .leaf-dashboard-actions { width: 100%; justify-content: space-between; }
+  .journal-bar #logout { font-size: .8rem; }
+}

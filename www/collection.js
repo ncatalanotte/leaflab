@@ -1,4 +1,19 @@
 document.addEventListener("click", (event) => {
+  const route = event.target.closest("[data-journal-route]");
+  if (route) {
+    if (["collection", "plant", "leaf"].includes(route.dataset.journalRoute)) {
+      for (const form of document.querySelectorAll("#collection_plant, #collection_leaf, #collection_photo")) {
+        form.hidden = true;
+        form.open = false;
+      }
+    }
+    Shiny.setInputValue("journal_route", {
+      destination: route.dataset.journalRoute,
+      value: route.dataset.journalValue
+    }, { priority: "event" });
+    return;
+  }
+
   const checklist = event.target.closest("[data-log-leaf]");
   if (checklist) {
     Shiny.setInputValue("checklist_log", checklist.dataset.logLeaf, { priority: "event" });

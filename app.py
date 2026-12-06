@@ -149,10 +149,7 @@ def server(input, output, session):
     def selected_plant():
         options = plants()
         selected = plant_choice.get()
-        return next(
-            (str(row["id"]) for row in options if str(row["id"]) == selected),
-            str(options[0]["id"]) if options else "",
-        )
+        return selected if any(str(row["id"]) == selected for row in options) else ""
 
     @reactive.calc
     def leaves():
@@ -164,35 +161,99 @@ def server(input, output, session):
 
     @reactive.calc
     def selected_leaf():
-        options = leaves()
         selected = leaf_choice.get()
-        default = next(
-            (row for row in options if row["status"] == "expanding"),
-            options[0] if options else None,
-        )
-        return next(
-            (str(row["id"]) for row in options if str(row["id"]) == selected),
-            str(default["id"]) if default else "",
+        return selected if any(str(row["id"]) == selected for row in leaves()) else ""
+
+    def route_button(
+        label, destination, *, value="", class_="btn journal-link", **attrs
+    ):
+        return ui.tags.button(
+            label,
+            type="button",
+            class_=class_,
+            data_journal_route=destination,
+            data_journal_value=value,
+            **attrs,
         )
 
     @reactive.effect
-    @reactive.event(input.plant_select)
-    def choose_plant():
-        value = input.plant_select()
-        if value and value != selected_plant():
+    @reactive.event(input.journal_route)
+    def journal_route():
+        if not signed_in():
+            return
+        event = input.journal_route()
+        if not isinstance(event, dict):
+            return
+        destination, value = event.get("destination"), event.get("value")
+        if destination == "collection":
+            plant_choice.set("")
+            leaf_choice.set("")
+        elif destination == "plant":
+            if not any(str(row["id"]) == value for row in plants()):
+                return
             plant_choice.set(value)
             leaf_choice.set("")
-
-    @reactive.effect
-    @reactive.event(input.leaf_select)
-    def choose_leaf():
-        value = input.leaf_select()
-        if (
-            value
-            and value != selected_leaf()
-            and any(str(row["id"]) == value for row in leaves())
-        ):
+        elif destination == "leaf":
+            if not any(str(row["id"]) == value for row in leaves()):
+                return
             leaf_choice.set(value)
+            ui.update_navset("navigation", selected="Dashboard")
+            return
+        elif destination == "measurement" and selected_leaf():
+            ui.update_navset("navigation", selected="Log")
+            return
+        else:
+            return
+        ui.update_navset("navigation", selected="Collection")
+
+    @render.ui
+    def journal_context():
+        if not signed_in() or not selected_plant():
+            return None
+        plant = next(row for row in plants() if str(row["id"]) == selected_plant())
+        leaf = next(
+            (row for row in leaves() if str(row["id"]) == selected_leaf()), None
+        )
+        return ui.tags.nav(
+            route_button("All plants", "collection"),
+            ui.span("/", aria_hidden="true"),
+            route_button(plant["nickname"], "plant", value=str(plant["id"])),
+            ui.span("/", aria_hidden="true") if leaf else None,
+            ui.span(f"Leaf {leaf['number']}", aria_current="page") if leaf else None,
+            aria_label="Journal location",
+            class_="journal-path",
+        )
+
+    @render.ui
+    def collection_menu():
+        if not signed_in():
+            return None
+        plant = next(
+            (row for row in plants() if str(row["id"]) == selected_plant()), None
+        )
+
+        def add_option(label, form):
+            return ui.tags.button(
+                label,
+                type="button",
+                class_="btn collection-option",
+                data_collection_form=form,
+            )
+
+        return ui.tags.details(
+            ui.tags.summary("Add", class_="btn primary"),
+            ui.div(
+                add_option("Plant", "collection_plant"),
+                add_option("New leaf", "collection_leaf")
+                if plant and not plant["archived"]
+                else None,
+                add_option("Photo", "collection_photo")
+                if config.auth_url and plants()
+                else None,
+                class_="collection-options",
+            ),
+            id="collection_add",
+        )
 
     @reactive.calc
     def dashboard_data():
@@ -417,51 +478,16 @@ def server(input, output, session):
             )
         return ui.TagList(
             ui.div(
-                ui.div(
-                    ui.input_select("plant_select", "Plant", {}),
-                    ui.input_select("leaf_select", "Leaf", {}),
-                    class_="selectors",
-                ),
+                ui.output_ui("journal_context"),
                 ui.input_action_button("logout", "Sign out"),
-                class_="selection-bar",
+                class_="journal-bar",
             ),
             ui.navset_tab(
                 ui.nav_panel(
                     "Collection",
                     ui.div(
-                        ui.h1("Collection"),
-                        ui.tags.details(
-                            ui.tags.summary("Add", class_="btn primary"),
-                            ui.div(
-                                ui.input_action_button(
-                                    "add_measurement",
-                                    "Measurement",
-                                    class_="collection-option",
-                                ),
-                                ui.tags.button(
-                                    "Plant",
-                                    type="button",
-                                    class_="btn collection-option",
-                                    data_collection_form="collection_plant",
-                                ),
-                                ui.tags.button(
-                                    "New leaf",
-                                    type="button",
-                                    class_="btn collection-option",
-                                    data_collection_form="collection_leaf",
-                                ),
-                                ui.tags.button(
-                                    "Photo",
-                                    type="button",
-                                    class_="btn collection-option",
-                                    data_collection_form="collection_photo",
-                                )
-                                if config.auth_url
-                                else None,
-                                class_="collection-options",
-                            ),
-                            id="collection_add",
-                        ),
+                        ui.output_ui("collection_title"),
+                        ui.output_ui("collection_menu"),
                         class_="collection-heading",
                     ),
                     ui.tags.details(
@@ -520,8 +546,8 @@ def server(input, output, session):
                         id="collection_leaf",
                         hidden=True,
                     ),
-                    ui.output_ui("active_checklist"),
                     ui.output_ui("collection"),
+                    ui.output_ui("active_checklist"),
                     ui.tags.details(
                         ui.tags.summary("Add a plant"),
                         ui.input_text("species", "Scientific name"),
@@ -536,15 +562,6 @@ def server(input, output, session):
                         ),
                         id="collection_plant",
                         hidden=True,
-                    ),
-                    ui.tags.details(
-                        ui.tags.summary("Photo gallery for selected plant"),
-                        ui.output_ui("plant_photos"),
-                    )
-                    if config.auth_url
-                    else None,
-                    ui.input_action_button(
-                        "archive", "Archive or reactivate selected plant"
                     ),
                 ),
                 ui.nav_panel(
@@ -653,33 +670,9 @@ def server(input, output, session):
                     else None,
                 ),
                 id="navigation",
-                selected="Dashboard",
+                selected="Collection",
             ),
         )
-
-    @reactive.effect
-    def sync_selectors():
-        if not signed_in():
-            return
-        try:
-            identity.owner()
-            options = {
-                str(row["id"]): row["nickname"]
-                + (" (archived)" if row["archived"] else "")
-                for row in plants()
-            }
-            leaf_options = {
-                str(
-                    row["id"]
-                ): f"Leaf {row['number']} · {row['status'].replace('_', ' ')}"
-                for row in leaves()
-            }
-            ui.update_select("plant_select", choices=options, selected=selected_plant())
-            ui.update_select(
-                "leaf_select", choices=leaf_options, selected=selected_leaf()
-            )
-        except (SQLAlchemyError, AuthError):
-            set_notice("Collection unavailable. Check the connection or sign in again.")
 
     def serve_photo(request):
         try:
@@ -729,14 +722,17 @@ def server(input, output, session):
         beta,
     )
 
-    def photo_image(photo, fallback):
+    def photo_image(photo, fallback, *, enlarge=True):
+        thumbnail = ui.tags.img(
+            src=f"{photo_route}&id={photo['id']}",
+            alt=photo["caption"] or fallback,
+            loading="lazy",
+            class_="plant-photo",
+        )
+        if not enlarge:
+            return thumbnail
         return ui.tags.a(
-            ui.tags.img(
-                src=f"{photo_route}&id={photo['id']}",
-                alt=photo["caption"] or fallback,
-                loading="lazy",
-                class_="plant-photo",
-            ),
+            thumbnail,
             href=f"{photo_route}&id={photo['id']}&size=full",
             target="_blank",
             rel="noopener noreferrer",
@@ -748,12 +744,13 @@ def server(input, output, session):
             return
         options = {"": "Choose a plant"}
         options.update({str(row["id"]): row["nickname"] for row in plants()})
+        plant_context = selected_plant()
         with reactive.isolate():
             current = input.photo_plant() if "photo_plant" in input else ""
         ui.update_select(
             "photo_plant",
             choices=options,
-            selected=current if current in options else "",
+            selected=plant_context or (current if current in options else ""),
         )
 
     @reactive.effect
@@ -861,7 +858,7 @@ def server(input, output, session):
         if not signed_in():
             return None
         items = active_items()
-        if not items:
+        if selected_plant() or not items:
             return None
         return ui.tags.section(
             ui.h2("Active leaf checklist"),
@@ -1165,82 +1162,130 @@ def server(input, output, session):
             )
 
     @render.ui
+    def collection_title():
+        if not signed_in():
+            return None
+        plant = next(
+            (row for row in plants() if str(row["id"]) == selected_plant()), None
+        )
+        if not plant:
+            return ui.h1("Collection")
+        return ui.TagList(
+            ui.h1(plant["nickname"]),
+            ui.p(ui.tags.em(plant["species"]), class_="plant-species"),
+        )
+
+    @render.ui
     def collection():
         if not signed_in():
             return None
-        cards = []
         owner = identity.owner()
-        covers = photos.latest(owner) if config.auth_url else {}
-        for plant in plants():
-            active = next(
-                (
-                    row
-                    for row in service.leaves(owner, plant["id"])
-                    if row["status"] == "expanding"
+        plant = next(
+            (row for row in plants() if str(row["id"]) == selected_plant()), None
+        )
+        if plant:
+            active = []
+            earlier = []
+            active_status = {"expanding", "pre_emergence"}
+            for leaf in leaves():
+                group = active if leaf["status"] in active_status else earlier
+                group.append(
+                    route_button(
+                        ui.TagList(
+                            ui.span(
+                                f"Leaf {leaf['number']}", class_="leaf-record-title"
+                            ),
+                            ui.span(
+                                leaf["status"].replace("_", " ").capitalize(),
+                                class_="plant-phase",
+                            ),
+                            ui.span(
+                                date(leaf["emergence"], zone(), leaf["precision"])
+                                if leaf["emergence"]
+                                else "Emergence unrecorded",
+                                class_="leaf-record-date",
+                            ),
+                            ui.span("›", class_="record-arrow", aria_hidden="true"),
+                        ),
+                        "leaf",
+                        value=str(leaf["id"]),
+                        class_="leaf-record",
+                        aria_label=f"Open Leaf {leaf['number']}",
+                    )
+                )
+            return ui.TagList(
+                ui.tags.section(
+                    ui.h2("Active leaves"),
+                    ui.div(*active, class_="leaf-records")
+                    if active
+                    else ui.p("No active leaves. Use Add → New leaf to begin a record.")
+                    if not plant["archived"]
+                    else ui.p("No active leaves."),
+                    class_="leaf-index",
                 ),
-                None,
+                ui.tags.section(
+                    ui.h2("Earlier leaves"),
+                    ui.div(*earlier, class_="leaf-records"),
+                    class_="leaf-index",
+                )
+                if earlier
+                else None,
+                ui.tags.details(
+                    ui.tags.summary("Plant photo gallery"), ui.output_ui("plant_photos")
+                )
+                if config.auth_url
+                else None,
+                ui.input_action_button(
+                    "archive",
+                    "Reactivate plant" if plant["archived"] else "Archive plant",
+                ),
             )
-            data = service.get_dashboard(owner, active["id"]) if active else None
-            latest = data["actual"][-1] if data and data["actual"] else None
-            current = data["current"] if data else None
+        covers = photos.latest(owner) if config.auth_url else {}
+        by_plant = {}
+        for leaf in owned_leaves():
+            by_plant.setdefault(leaf["plant_id"], []).append(leaf)
+        cards = []
+        for item in plants():
+            active_count = sum(
+                row["status"] in {"expanding", "pre_emergence"}
+                for row in by_plant.get(item["id"], [])
+            )
             cards.append(
                 ui.tags.article(
                     photo_image(
-                        covers[plant["id"]], f"Latest photo of {plant['nickname']}"
+                        covers[item["id"]],
+                        f"Latest photo of {item['nickname']}",
+                        enlarge=False,
                     )
-                    if plant["id"] in covers
+                    if item["id"] in covers
                     else None,
                     ui.div(
-                        ui.div(
-                            ui.h3(plant["nickname"]),
-                            ui.p(ui.tags.em(plant["species"]), class_="plant-species"),
-                            class_="specimen-heading",
+                        ui.h3(
+                            route_button(
+                                item["nickname"],
+                                "plant",
+                                value=str(item["id"]),
+                                class_="specimen-open",
+                                aria_label=f"Open {item['nickname']}",
+                            )
                         ),
-                        ui.div(
-                            ui.span(
-                                f"Leaf {active['number']} · Expanding"
-                                if active
-                                else "No active leaf",
-                                class_="plant-phase",
-                            ),
-                            ui.div(
-                                ui.tags.strong(fmt(latest["length_in"], " in")),
-                                ui.span("Latest reading"),
-                                class_="card-reading",
-                            )
-                            if latest
-                            else None,
-                            ui.p(
-                                date(latest["observed_at"], zone()),
-                                class_="reading-date",
-                            )
-                            if latest
-                            else None,
-                            ui.div(
-                                ui.span("Final forecast"),
-                                ui.tags.strong(fmt(current["endpoint"], " in")),
-                                class_="card-forecast",
-                            )
-                            if current
-                            else None,
-                            class_="specimen-records",
+                        ui.p(ui.tags.em(item["species"]), class_="plant-species"),
+                        ui.p(
+                            "Archived"
+                            if item["archived"]
+                            else f"{active_count} active {'leaf' if active_count == 1 else 'leaves'}",
+                            class_="plant-phase",
                         ),
                         class_="specimen-body",
                     ),
                     class_="specimen-card",
                 )
             )
-        return ui.TagList(
+        return (
             ui.div(*cards, class_="cards")
             if cards
-            else ui.p("Add a plant to start tracking its leaves."),
+            else ui.p("Add a plant to start tracking its leaves.")
         )
-
-    @reactive.effect
-    @reactive.event(input.add_measurement)
-    def go_to_measurement():
-        if signed_in():
-            ui.update_navset("navigation", selected="Log")
 
     @reactive.effect
     @reactive.event(input.create_plant)
@@ -1356,6 +1401,8 @@ def server(input, output, session):
         local_zone = zone()
         return ui.TagList(
             ui.h1("Log a measurement"),
+            ui.p(f"Leaf {selected['number']}", class_="phase-label"),
+            route_button("Back to leaf dashboard", "leaf", value=str(selected["id"])),
             ui.div(
                 ui.input_text("length", "Blade length", placeholder="6 1/4"),
                 ui.input_select(
@@ -1728,7 +1775,7 @@ def server(input, output, session):
         if not data:
             return ui.div(
                 ui.h1("Growth dashboard"),
-                ui.p("Add a plant and start a leaf from Collection."),
+                ui.p("Choose a plant and open a leaf from Collection."),
                 class_="panel dashboard-empty",
             ), None
         origin, initial, observed = elapsed(data)
@@ -1833,8 +1880,14 @@ def server(input, output, session):
                     else None,
                 ),
                 ui.div(
-                    f"Leaf {data['leaf']['number']} · {data['leaf']['status'].replace('_', ' ').capitalize()}",
-                    class_="phase-label",
+                    ui.span(
+                        f"Leaf {data['leaf']['number']} · {data['leaf']['status'].replace('_', ' ').capitalize()}",
+                        class_="phase-label",
+                    ),
+                    route_button(
+                        "Add measurement", "measurement", class_="btn primary"
+                    ),
+                    class_="leaf-dashboard-actions",
                 ),
                 class_="page-heading",
             ),

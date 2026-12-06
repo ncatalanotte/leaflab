@@ -36,60 +36,30 @@ def blade_rows(leaves, active):
     return result
 
 
-def band_graph(bands, base, scale, y):
+def band_graph(bands, x, scale, base):
+    """Draw forecast segments beside the measured blade on its vertical axis."""
     bounds = bands["bounds"]
     ends = [*bounds[:-1], bands["illustrated_end"]]
     parts = [
         ui.Tag(
-            "text",
-            {"x": base, "y": y + 12, "class": "plate-growing-label plate-measurement"},
-            "Final remaining blade · model probability"
-            if bands["remaining"]
-            else "Final blade length · model probability",
+            "rect",
+            {
+                "x": x,
+                "y": base + left * scale,
+                "width": 9,
+                "height": (right - left) * scale,
+                "class": f"plate-band plate-band-{index}",
+                "data-probability": MASS[index],
+            },
         )
+        for index, (left, right) in enumerate(zip(ends, ends[1:]))
     ]
-    for index, (left, right) in enumerate(zip(ends, ends[1:])):
-        parts.append(
-            ui.Tag(
-                "rect",
-                {
-                    "x": base + left * scale,
-                    "y": y + 18,
-                    "width": (right - left) * scale,
-                    "height": 10,
-                    "class": f"plate-band plate-band-{index}",
-                    "data-probability": MASS[index],
-                },
-            )
-        )
-    labels = []
-    for index, (lo, hi, probability) in enumerate(
-        zip(bounds, bounds[1:], MASS, strict=False)
-    ):
-        interval = f"{lo:.2f}–{hi:.2f}" if hi is not None else f"≥ {lo:.2f}"
-        label = f"{probability}% · {interval} in"
-        labels.append(label)
-        x = 6 + (index % 2) * 180
-        row = index // 2
-        parts.extend(
-            [
-                ui.Tag(
-                    "rect",
-                    {
-                        "x": x,
-                        "y": y + 38 + row * 16,
-                        "width": 7,
-                        "height": 7,
-                        "class": f"plate-band plate-band-{index}",
-                    },
-                ),
-                ui.Tag(
-                    "text",
-                    {"x": x + 11, "y": y + 45 + row * 16, "class": "plate-measurement"},
-                    label,
-                ),
-            ]
-        )
+    labels = [
+        f"{probability}% · {lo:.2f}–{hi:.2f} in"
+        if hi is not None
+        else f"{probability}% · ≥ {lo:.2f} in"
+        for lo, hi, probability in zip(bounds, bounds[1:], MASS, strict=False)
+    ]
     return parts, labels
 
 
@@ -98,38 +68,38 @@ def plate(leaves, active, name, forecasts=None):
     if not rows:
         return ui.p("Record a leaf length to see its blade here.", class_="plate-note")
 
-    # Use one uniform scale for lengths and any measured widths.
     forecasts = forecasts or {}
-    scale = 292 / max(
+    scale = 280 / max(
         [row[1] for row in rows]
         + [band["illustrated_end"] for band in forecasts.values() if band]
     )
-    base = 62
-    y = 5
+    base = 55
+    x = 27
     graphic = []
-    band_summaries = []
+    legends = []
     for number, length, width, status in rows:
-        end = base + length * scale
-        breadth = width * scale if width else min(23, length * scale * 0.2)
-        mid = y + 23 + breadth / 2
-        half = breadth / 2
-        lobe = base + (end - base) * 0.43
-        shape = (
-            f"M {base} {mid} Q {base} {mid - half} {lobe} {mid - half} "
-            f"Q {lobe + (end - lobe) * 0.51} {mid - half} {end} {mid} "
-            f"Q {lobe + (end - lobe) * 0.51} {mid + half} {lobe} {mid + half} "
-            f"Q {base} {mid + half} {base} {mid} Z"
-        )
+        tip = base + length * scale
+        breadth = width * scale if width else min(25, length * scale * 0.28)
         expanding = status.startswith("Expanding")
+        lane = max(91 if expanding else 76, breadth + (37 if expanding else 16))
+        middle = x + lane / 2 - (7 if expanding else 0)
+        half = breadth / 2
+        lobe = base + (tip - base) * 0.43
+        shape = (
+            f"M {middle} {base} Q {middle - half} {base} {middle - half} {lobe} "
+            f"Q {middle - half} {lobe + (tip - lobe) * 0.51} {middle} {tip} "
+            f"Q {middle + half} {lobe + (tip - lobe) * 0.51} {middle + half} {lobe} "
+            f"Q {middle + half} {base} {middle} {base} Z"
+        )
         if expanding:
             graphic.append(
                 ui.Tag(
                     "rect",
                     {
-                        "x": 0,
-                        "y": y - 2,
-                        "width": 365,
-                        "height": breadth + 31,
+                        "x": x + 2,
+                        "y": 4,
+                        "width": lane - 4,
+                        "height": 343,
                         "rx": 5,
                         "class": "plate-growing-row",
                     },
@@ -139,8 +109,36 @@ def plate(leaves, active, name, forecasts=None):
             [
                 ui.Tag(
                     "text",
-                    {"x": 5, "y": mid + 4, "class": "plate-index"},
+                    {
+                        "x": middle,
+                        "y": 16,
+                        "text-anchor": "middle",
+                        "class": "plate-index",
+                    },
                     f"Leaf {number}",
+                ),
+                ui.Tag(
+                    "text",
+                    {
+                        "x": middle,
+                        "y": 30,
+                        "text-anchor": "middle",
+                        "class": "plate-measurement plate-growing-label"
+                        if expanding
+                        else "plate-measurement",
+                    },
+                    "EXPANDING" if expanding else status,
+                ),
+                ui.Tag(
+                    "text",
+                    {
+                        "x": middle,
+                        "y": 43,
+                        "text-anchor": "middle",
+                        "class": "plate-measurement",
+                    },
+                    f"{length:.2f} in"
+                    + (" rem." if status.endswith("remaining blade") else ""),
                 ),
                 ui.Tag(
                     "path",
@@ -159,86 +157,113 @@ def plate(leaves, active, name, forecasts=None):
                 ui.Tag(
                     "line",
                     {
-                        "x1": base,
-                        "x2": end,
-                        "y1": mid,
-                        "y2": mid,
+                        "x1": middle,
+                        "x2": middle,
+                        "y1": base,
+                        "y2": tip,
                         "class": "plate-vein",
+                        "data-leaf-axis": number,
                     },
-                ),
-                ui.Tag(
-                    "text",
-                    {
-                        "x": base,
-                        "y": y + 13,
-                        "class": "plate-measurement plate-growing-label"
-                        if expanding
-                        else "plate-measurement",
-                    },
-                    f"{status.upper()} · {length:.2f} in"
-                    if expanding
-                    else f"{length:.2f} in · {status}",
                 ),
             ]
         )
-        y += breadth + 31
         if expanding and (bands := forecasts.get(number)):
-            parts, labels = band_graph(bands, base, scale, y)
+            parts, labels = band_graph(bands, x + lane - 16, scale, base)
             graphic.extend(parts)
-            y += 87
-            band_summaries.append(f"Leaf {number} final forecast: " + "; ".join(labels))
-        elif expanding and number in forecasts:
-            graphic.append(
-                ui.Tag(
-                    "text",
-                    {"x": base, "y": y + 10, "class": "plate-measurement"},
-                    "No probability forecast available yet",
+            legends.append(
+                (
+                    f"Leaf {number} · Final {'remaining ' if bands['remaining'] else ''}length",
+                    labels,
                 )
             )
-            y += 18
+        elif expanding and number in forecasts:
+            legends.append((f"Leaf {number} · No forecast available", []))
+        x += lane
 
     ruler = next(
-        (value for value in (10, 5, 2, 1, 0.5, 0.25, 0.1) if value * scale <= 160), None
+        (value for value in (10, 5, 2, 1, 0.5, 0.25, 0.1) if value * scale <= 120), None
     )
     if ruler is None:
-        ruler = 100 / scale
-    right = base + ruler * scale
+        ruler = 80 / scale
+    ruler_end = base + ruler * scale
     graphic.extend(
         [
             ui.Tag(
                 "path",
                 {
-                    "d": f"M {base} {y - 4} v 7 h {right - base} v -7",
+                    "d": f"M 12 {base} h 6 v {ruler_end - base} h -6",
                     "class": "plate-ruler",
                 },
             ),
             ui.Tag(
                 "text",
-                {"x": right + 8, "y": y + 5, "class": "plate-measurement"},
-                f"{ruler:.3g} in scale",
+                {"x": 4, "y": ruler_end + 13, "class": "plate-measurement"},
+                f"{ruler:.3g} in",
             ),
         ]
     )
+    y = 349
+    for title, labels in legends:
+        graphic.append(
+            ui.Tag("text", {"x": 8, "y": y + 13, "class": "plate-index"}, title)
+        )
+        for index, label in enumerate(labels):
+            col = 8 + (index % 2) * 111
+            row = y + 29 + (index // 2) * 14
+            graphic.extend(
+                [
+                    ui.Tag(
+                        "rect",
+                        {
+                            "x": col,
+                            "y": row - 8,
+                            "width": 7,
+                            "height": 7,
+                            "class": f"plate-band plate-band-{index}",
+                        },
+                    ),
+                    ui.Tag(
+                        "text",
+                        {"x": col + 10, "y": row, "class": "plate-measurement"},
+                        label,
+                    ),
+                ]
+            )
+        y += 72 if labels else 20
     summary = "; ".join(
         f"Leaf {n}, {length:.2f} inches, {status.lower()}"
         for n, length, _, status in rows
     )
+    band_summaries = [
+        title + ": " + "; ".join(labels) for title, labels in legends if labels
+    ]
+    width = max(240 if legends else 0, int(x + 2))
+    height = y + 8
+    artwork = ui.Tag(
+        "svg",
+        {
+            "viewBox": f"0 0 {width} {height}",
+            "width": width,
+            "height": height,
+            "role": "img",
+            "aria-label": f"{name}, measured blade lengths. {summary}. "
+            + ". ".join(band_summaries)
+            if band_summaries
+            else f"{name}, measured blade lengths. {summary}",
+        },
+        *graphic,
+    )
     return ui.tags.figure(
-        ui.Tag(
-            "svg",
-            {
-                "viewBox": f"0 0 365 {y + 15}",
-                "role": "img",
-                "aria-label": f"{name}, measured blade lengths. {summary}. "
-                + ". ".join(band_summaries)
-                if band_summaries
-                else f"{name}, measured blade lengths. {summary}",
-            },
-            *graphic,
+        ui.div(
+            artwork,
+            class_="specimen-plate-scroll",
+            tabindex="0",
+            role="region",
+            aria_label="Leaf illustration, scroll horizontally when needed",
         ),
         ui.tags.figcaption(
-            "Blades share one scale. Shape is schematic; widths are to scale where measured. Dashed, highlighted blades are still expanding. Approximate final lengths are labeled.",
-            " Bands use a model-based distribution of future growth with no further damage. Percentages are conditional estimates without historical calibration. The color strip ends at the 99th percentile."
+            "Attachment ends are aligned at the top. Blades share one scale. Shape is schematic; measured widths are to scale.",
+            " Forecast bands are model estimates conditional on no further damage. The strip ends at the 99th percentile."
             if band_summaries
             else "",
         ),

@@ -44,7 +44,7 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     )
     with page.expect_download() as artwork:
         specimen.get_by_role("button", name="Download illustration").click()
-    assert "8.00 in · Final" in artwork.value.path().read_text()
+    assert "8.00 in" in artwork.value.path().read_text()
     page.get_by_role("button", name=f"Open {name}", exact=True).click()
     page.get_by_role("button", name="Open Leaf 1", exact=True).click()
     page.get_by_role("tab", name="Field Lab").click()
@@ -71,3 +71,38 @@ def test_mobile_field_tools_use_the_selected_plant(page):
         page.get_by_role("link", name="Download PNG").click()
     assert capture.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert not failures
+
+
+def test_leaf_illustration_scrolls_only_when_wider_than_its_container(page):
+    from pathlib import Path
+
+    from leaflab.specimen_plate import plate
+
+    leaves = [
+        {
+            "id": number,
+            "number": number,
+            "status": "hardened",
+            "final_quality": "observed",
+            "final": 10 + number,
+            "width": None,
+        }
+        for number in range(1, 9)
+    ]
+    css = Path("www/styles.css").read_text()
+    page.set_content(f"""<style>{css}</style>
+        <main style="width: 300px">
+          <section id="fits">{plate(leaves[:3], [], "Small specimen")}</section>
+          <section id="scrolls">{plate(leaves, [], "Large specimen")}</section>
+        </main>""")
+    small = page.locator("#fits .specimen-plate-scroll")
+    large = page.locator("#scrolls .specimen-plate-scroll")
+    assert small.evaluate("(region) => region.scrollWidth === region.clientWidth")
+    assert large.evaluate("(region) => region.scrollWidth > region.clientWidth")
+    assert (
+        large.evaluate(
+            "(region) => {region.scrollLeft = 100; return region.scrollLeft}"
+        )
+        > 0
+    )
+    assert large.evaluate("(region) => region.scrollHeight === region.clientHeight")

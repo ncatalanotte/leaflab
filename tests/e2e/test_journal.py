@@ -64,6 +64,7 @@ def test_mobile_journal(page):
     nickname = f"Browser {uuid4().hex[:8]}"
     page.get_by_label("Scientific name").fill("Anthurium browser test")
     page.get_by_label("Nickname").fill(nickname)
+    page.get_by_label("Leaf outline").select_option("clarinervium")
     page.get_by_role("button", name="Add plant").click()
     expect(page.get_by_role("heading", name=nickname)).to_be_visible()
     expect(page.locator("#collection_leaf")).to_be_hidden()
@@ -197,6 +198,18 @@ def test_mobile_journal(page):
         ".filter(Boolean).map(Number)"
     )
     assert numbers == [4, 3, 1]
+    shaped = specimen.locator(
+        'path[data-blade-shape="clarinervium"][data-width-in]'
+    ).first
+    expect(shaped).to_be_visible()
+    assert shaped.evaluate("""blade => {
+        const span = Number(blade.dataset.bladeSpan);
+        const scale = span / Number(blade.dataset.lengthIn);
+        const box = blade.getBBox();
+        const transform = blade.transform.baseVal.consolidate().matrix;
+        return Math.abs(box.width * transform.a - Number(blade.dataset.widthIn) * scale) < 0.06
+            && Math.abs((box.y + box.height) * transform.d - span) < 0.06;
+    }""")
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="Measurement", exact=True).click()
     expect(

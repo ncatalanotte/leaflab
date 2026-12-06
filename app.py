@@ -15,6 +15,7 @@ from starlette.responses import Response
 
 from leaflab.auth import AuthError, Identity
 from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
+from leaflab.blade_profiles import BLADE_PROFILES, BLADE_SHAPE_CHOICES
 from leaflab.collection_records import (
     VARIEGATION,
     CollectionRecords,
@@ -120,6 +121,42 @@ app_ui = ui.page_fluid(
     ),
     title="LeafLab",
 )
+
+
+def blade_shape_picker(input_id, selected="standard"):
+    previews = {
+        "standard": (
+            "M .5 0 Q 0 0 0 .43 Q 0 .72 .5 1 Q 1 .72 1 .43 Q 1 0 .5 0 Z",
+            0.48,
+            0,
+        ),
+        **{
+            name: (profile.path, profile.width_ratio, profile.lobe_height)
+            for name, profile in BLADE_PROFILES.items()
+        },
+    }
+    return ui.TagList(
+        ui.input_select(
+            input_id, "Leaf outline", BLADE_SHAPE_CHOICES, selected=selected
+        ),
+        *(
+            ui.panel_conditional(
+                f"input.{input_id} === '{name}'",
+                ui.Tag(
+                    "svg",
+                    {
+                        "viewBox": f"-0.05 {-lobes - 0.05} {ratio + 0.1} {1.1 + lobes}",
+                        "width": 80,
+                        "height": 80,
+                        "aria-hidden": "true",
+                        "class": "blade-shape-preview",
+                    },
+                    ui.Tag("path", {"d": path, "transform": f"scale({ratio} 1)"}),
+                ),
+            )
+            for name, (path, ratio, lobes) in previews.items()
+        ),
+    )
 
 
 def server(input, output, session):
@@ -820,6 +857,7 @@ def server(input, output, session):
                         ui.input_select(
                             "plant_variegation", "Variegation", VARIEGATION
                         ),
+                        blade_shape_picker("plant_blade_shape"),
                         ui.input_text("nursery_label", "Nursery label (optional)"),
                         ui.input_action_button(
                             "create_plant", "Add plant", class_="primary"
@@ -1836,6 +1874,7 @@ def server(input, output, session):
                         VARIEGATION,
                         selected=plant["variegation"],
                     ),
+                    blade_shape_picker("edit_blade_shape", plant["blade_shape"]),
                     ui.input_text(
                         "edit_nursery",
                         "Nursery label",
@@ -2002,6 +2041,7 @@ def server(input, output, session):
                                         number: forecast_bands(data, width=True)
                                         for number, data in active_dashboards.items()
                                     },
+                                    blade_shape=item["blade_shape"],
                                 ),
                                 class_="specimen-visuals" if key in covers else "",
                             ),
@@ -2052,6 +2092,7 @@ def server(input, output, session):
                 medium=input.plant_medium(),
                 variegation=input.plant_variegation(),
                 nursery_label=input.nursery_label(),
+                blade_shape=input.plant_blade_shape(),
                 pot_setup=pot_values(input, "setup", today())
                 if "setup_pot" in input and input.setup_pot()
                 else None,
@@ -2072,6 +2113,7 @@ def server(input, output, session):
             ):
                 ui.update_text(field, value="")
             ui.update_select("plant_variegation", selected="Unknown")
+            ui.update_select("plant_blade_shape", selected="standard")
             await session.send_custom_message("leaflab.closePlantForm", {})
 
     @reactive.effect
@@ -2088,6 +2130,7 @@ def server(input, output, session):
                 cultivar=input.edit_cultivar(),
                 variegation=input.edit_variegation(),
                 nursery_label=input.edit_nursery(),
+                blade_shape=input.edit_blade_shape(),
             )
             species_choice.set(scientific.casefold())
 

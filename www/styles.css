@@ -721,3 +721,5 @@ details[open] > summary { margin-bottom: 0.75rem; }
 #dashboard:has(.historical-leaf-dashboard) ~ .chart-grid,
 #dashboard:has(.historical-leaf-dashboard) ~ .residual-panel,
 #dashboard:has(.historical-leaf-dashboard) ~ .width-panel { display: none; }
+
+.blade-shape-preview { fill: var(--forest); margin-bottom: .75rem; }

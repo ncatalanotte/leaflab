@@ -214,6 +214,7 @@ class CollectionRecords:
         cultivar,
         variegation,
         nursery_label,
+        blade_shape=None,
     ):
         if variegation not in VARIEGATION:
             raise DomainError("Choose a variegation value.")
@@ -223,6 +224,7 @@ class CollectionRecords:
                 text("""UPDATE leaflab.plants SET
                 species=:species, nickname=:nickname, common_name=:common, cultivar=:cultivar,
                 variegation=:variegation, nursery_label=:nursery,
+                blade_shape=COALESCE(:blade_shape,blade_shape),
                 species_id=(SELECT id FROM leaflab.species WHERE lower(scientific_name)=lower(:species))
                 WHERE owner_id=:o AND id=:id"""),
                 dict(
@@ -234,6 +236,7 @@ class CollectionRecords:
                     cultivar=cultivar[:180] or None,
                     variegation=variegation,
                     nursery=nursery_label[:180] or None,
+                    blade_shape=blade_shape,
                     o=owner.id,
                     id=plant["id"],
                 ),

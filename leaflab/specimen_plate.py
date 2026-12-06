@@ -2,6 +2,7 @@
 
 from shiny import ui
 
+from .blade_profiles import BLADE_PROFILES
 from .forecast_bands import MASS
 
 
@@ -66,7 +67,15 @@ def band_graph(bands, x, width, y):
     return parts, labels
 
 
-def plate(leaves, active, name, forecasts=None, width_forecasts=None):
+def plate(
+    leaves,
+    active,
+    name,
+    forecasts=None,
+    width_forecasts=None,
+    *,
+    blade_shape="standard",
+):
     rows = blade_rows(leaves, active)
     if not rows:
         return ui.p("Record a leaf length to see its blade here.", class_="plate-note")
@@ -76,7 +85,8 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
     longest = max(
         (length for _, length, _, _ in rows if length is not None), default=None
     )
-    base = 53
+    profile = BLADE_PROFILES.get(blade_shape)
+    base = 53 + (profile.lobe_height * 156 if profile and longest else 0)
     placeholder_height = 84
     blade_height = 156 if longest else placeholder_height
     scale = blade_height / longest if longest else None
@@ -85,7 +95,13 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
     legends = []
     for number, length, width, status in rows:
         span = length * scale if length is not None else None
-        breadth = width * scale if width else min(32, (span or 0) * 0.28)
+        breadth = (
+            width * scale
+            if width
+            else (span or 0) * profile.width_ratio
+            if profile
+            else min(32, (span or 0) * 0.28)
+        )
         expanding = status.startswith("Expanding")
         cut_off = number in cut_off_leaves
         lane = max(87 if expanding else 76, breadth + 16)
@@ -148,6 +164,10 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
             f"Q {middle + half} {lobe + (tip - lobe) * 0.51} {middle + half} {lobe} "
             f"Q {middle + half} {base} {middle} {base} Z"
         )
+        left = middle - half
+        transform = (
+            f"translate({left} {base}) scale({breadth} {span})" if profile else None
+        )
         graphic.extend(
             [
                 ui.Tag(
@@ -164,7 +184,10 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
                 ui.Tag(
                     "path",
                     {
-                        "d": shape,
+                        "d": profile.path if profile else shape,
+                        "transform": transform,
+                        "vector-effect": "non-scaling-stroke" if profile else None,
+                        "data-blade-shape": blade_shape,
                         "class": "plate-latest"
                         if expanding or status.startswith("Last measured")
                         else "plate-approximate"
@@ -178,8 +201,10 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
                 ui.Tag(
                     "line",
                     {
-                        "x1": middle,
-                        "x2": middle,
+                        "x1": left + breadth * profile.attachment_x
+                        if profile
+                        else middle,
+                        "x2": left + breadth * profile.tip_x if profile else middle,
                         "y1": base,
                         "y2": tip,
                         "class": "plate-vein",
@@ -303,6 +328,12 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
         ui.tags.figcaption(
             "Leaves are shown newest to oldest. Blades share one scale. Attachment ends align at the top. Shapes are schematic and measured widths are to scale."
             if longest
+            else "",
+            " Missing widths are estimated from the selected outline."
+            if profile
+            and any(
+                length is not None and width is None for _, length, width, _ in rows
+            )
             else "",
             " Blank yellow boxes mark cut-off leaves without recorded lengths."
             if any(length is None for _, length, _, _ in rows)

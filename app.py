@@ -48,6 +48,7 @@ from leaflab.insights import (
     conditions,
     expanding_leaves,
 )
+from leaflab.leaf_trace import reviewed_trace
 from leaflab.model import curve, metrics
 from leaflab.model_v2 import VERSION as FORECAST_VERSION
 from leaflab.photos import Photos
@@ -91,6 +92,7 @@ app_ui = ui.page_fluid(
     ui.tags.script(src="vendor/zxing-browser-0.1.5.min.js", defer=True),
     ui.tags.script(src="labels.js", defer=True),
     ui.tags.script(src="field-trace.js", defer=True),
+    ui.tags.script(src="leaf-outline.js", type="module"),
     ui.tags.script(src="beta-auth.js", defer=True) if config.captcha_site_key else None,
     ui.tags.script(
         src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=leafLabTurnstileReady",
@@ -155,6 +157,69 @@ def blade_shape_picker(input_id, selected="standard"):
                 ),
             )
             for name, (path, ratio, lobes) in previews.items()
+        ),
+    )
+
+
+def new_leaf_outline_picker():
+    return ui.TagList(
+        ui.input_select(
+            "new_leaf_outline",
+            "Leaf outline",
+            {
+                "inherit": "Use the plant's outline",
+                **BLADE_SHAPE_CHOICES,
+                "photo": "Trace from photo",
+            },
+        ),
+        ui.panel_conditional(
+            "input.new_leaf_outline === 'photo'",
+            ui.tags.div(
+                ui.tags.button(
+                    "Choose leaf photo",
+                    type="button",
+                    class_="btn",
+                    data_choose_outline_photo="",
+                ),
+                ui.tags.span(data_outline_file_host=""),
+                ui.p(
+                    "The photo stays in your browser. Add points first, then paint or erase any remaining errors. Mark the blade attachment and tip before confirming."
+                ),
+                ui.tags.label("Trace tool", for_="leaf-outline-tool"),
+                ui.tags.select(
+                    *(
+                        ui.tags.option(label, value=value)
+                        for value, label in (
+                            ("keep", "Add a leaf point"),
+                            ("remove", "Add a background point"),
+                            ("paint", "Paint leaf"),
+                            ("erase", "Erase leaf"),
+                            ("attachment", "Mark attachment"),
+                            ("tip", "Mark tip"),
+                        )
+                    ),
+                    id="leaf-outline-tool",
+                    class_="form-select",
+                ),
+                ui.tags.label("Brush size", for_="leaf-outline-brush"),
+                ui.tags.input(
+                    id="leaf-outline-brush", type="range", min=2, max=42, value=10
+                ),
+                ui.tags.canvas(hidden=True, aria_label="Leaf photo and trace preview"),
+                ui.tags.p(role="status"),
+                ui.tags.button(
+                    "Confirm outline",
+                    type="button",
+                    class_="btn",
+                    data_confirm_outline="",
+                    disabled=True,
+                ),
+                ui.tags.button(
+                    "Reset trace", type="button", class_="btn", data_reset_outline=""
+                ),
+                data_leaf_outline="",
+                class_="leaf-outline-editor",
+            ),
         ),
     )
 
@@ -796,6 +861,7 @@ def server(input, output, session):
                         ui.input_select(
                             "initial_unit", "Emergence measurement unit", ["in", "cm"]
                         ),
+                        new_leaf_outline_picker(),
                         ui.input_text_area("leaf_notes", "Context notes"),
                         ui.input_checkbox(
                             "simultaneous", "Allow another actively expanding leaf"
@@ -2162,7 +2228,7 @@ def server(input, output, session):
 
     @reactive.effect
     @reactive.event(input.start_leaf)
-    def add_leaf():
+    async def add_leaf():
         def operation(owner):
             mode = input.leaf_entry_mode()
             if mode == "emergence":
@@ -2195,6 +2261,18 @@ def server(input, output, session):
                     "approximate" if emergence else "exact",
                     "expanding",
                 )
+            outline = input.new_leaf_outline()
+            if outline not in {"inherit", "photo", *BLADE_SHAPE_CHOICES}:
+                raise DomainError("Choose a leaf outline.")
+            trace = (
+                reviewed_trace(
+                    input.confirmed_leaf_trace()
+                    if "confirmed_leaf_trace" in input
+                    else None
+                )
+                if outline == "photo"
+                else None
+            )
             row = service.start_leaf(
                 owner,
                 selected_plant(),
@@ -2205,6 +2283,8 @@ def server(input, output, session):
                 initial_unit=input.initial_unit(),
                 precision=precision,
                 status=status,
+                blade_shape=outline if outline != "inherit" else None,
+                blade_trace=json_data(trace) if trace is not None else None,
                 notes=input.leaf_notes(),
                 override=input.simultaneous(),
             )
@@ -2221,10 +2301,12 @@ def server(input, output, session):
                     return False
             return True
 
-        action(
+        if action(
             operation,
             "Leaf started. If the forecast is unavailable, retry from Dashboard.",
-        )
+        ):
+            ui.update_select("new_leaf_outline", selected="inherit")
+            await session.send_custom_message("leaflab.closeLeafForm", {})
 
     @reactive.effect
     @reactive.event(input.save_hardened_leaf)

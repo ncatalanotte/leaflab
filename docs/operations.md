@@ -60,3 +60,15 @@ starts the rear camera when available. Printed codes also work via manual entry.
 Open the pot register through **Tools > Pots**.
 The bundled ZXing and JsBarcode libraries keep barcode processing in the
 browser. Their license notices are in `www/vendor`.
+
+### Photo-traced leaves
+
+When starting a leaf, choose a preset, inherit the plant outline, or choose
+**Trace from photo**. The editor runs SAM 2.1 Tiny in the browser and downloads
+the model on first use. The source photo stays in the browser. LeafLab stores
+the confirmed vector outline and uses the blade attachment and tip to scale
+it to the recorded dimensions. Use foreground and background points before
+applying brush corrections, then confirm the outline and save the leaf.
+
+The editor uses [Transformers.js](https://github.com/huggingface/transformers.js)
+and the [ONNX Community conversion of Meta SAM 2.1 Tiny](https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX).

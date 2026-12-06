@@ -64,7 +64,7 @@ def test_mobile_journal(page):
     nickname = f"Browser {uuid4().hex[:8]}"
     page.get_by_label("Scientific name").fill("Anthurium browser test")
     page.get_by_label("Nickname").fill(nickname)
-    page.get_by_label("Leaf outline").select_option("clarinervium")
+    page.locator("#plant_blade_shape").select_option("clarinervium")
     page.get_by_role("button", name="Add plant").click()
     expect(page.get_by_role("heading", name=nickname)).to_be_visible()
     expect(page.locator("#collection_leaf")).to_be_hidden()
@@ -75,6 +75,10 @@ def test_mobile_journal(page):
     page.get_by_label("Emergence date and time").fill(old)
     page.get_by_label("Emergence length", exact=True).fill("3.625")
     page.get_by_label("Emergence width (optional)", exact=True).fill("1.5")
+    page.locator("#new_leaf_outline").select_option("photo")
+    page.get_by_role("button", name="Start leaf", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text("Review the trace")
+    page.locator("#new_leaf_outline").select_option("veitchii")
     page.get_by_role("button", name="Start leaf", exact=True).click()
     expect(page.locator("#notice")).to_contain_text("Leaf started")
     page.get_by_role("button", name="All plants", exact=True).click()
@@ -198,6 +202,7 @@ def test_mobile_journal(page):
         ".filter(Boolean).map(Number)"
     )
     assert numbers == [4, 3, 1]
+    expect(specimen.locator('path[data-blade-shape="veitchii"]')).to_have_count(1)
     shaped = specimen.locator(
         'path[data-blade-shape="clarinervium"][data-width-in]'
     ).first

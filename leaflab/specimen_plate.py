@@ -2,7 +2,7 @@
 
 from shiny import ui
 
-from .blade_profiles import BLADE_PROFILES
+from .blade_profiles import BLADE_PROFILES, BladeProfile
 from .forecast_bands import MASS
 
 
@@ -87,8 +87,21 @@ def plate(
     longest = max(
         (length for _, length, _, _ in rows if length is not None), default=None
     )
-    profile = BLADE_PROFILES.get(blade_shape)
-    base = 53 + (profile.lobe_height * 156 if profile and longest else 0)
+    shapes = {leaf["number"]: leaf.get("blade_shape") or blade_shape for leaf in leaves}
+    profiles = {
+        leaf["number"]: BladeProfile(**leaf["blade_trace"])
+        if leaf.get("blade_trace")
+        else BLADE_PROFILES.get(shapes[leaf["number"]])
+        for leaf in leaves
+    }
+    base = 53 + max(
+        (
+            profiles[n].lobe_height * length * 156 / longest
+            for n, length, _, _ in rows
+            if length and profiles[n]
+        ),
+        default=0,
+    )
     placeholder_height = 84
     blade_height = 156 if longest else placeholder_height
     scale = blade_height / longest if longest else None
@@ -97,6 +110,7 @@ def plate(
     legends = []
     targets = []
     for number, length, width, status in rows:
+        profile = profiles[number]
         span = length * scale if length is not None else None
         breadth = (
             width * scale
@@ -110,6 +124,7 @@ def plate(
         lane = max(87 if expanding else 76, breadth + 16)
         middle = x + lane / 2
         tip = base + span if span is not None else base + placeholder_height
+        extent = tip + (profile.tip_overhang * span if profile and span else 0)
         if expanding or cut_off:
             graphic.append(
                 ui.Tag(
@@ -118,7 +133,7 @@ def plate(
                         "x": x + 2,
                         "y": base if span is None else 4,
                         "width": lane - 4,
-                        "height": placeholder_height if span is None else tip + 7,
+                        "height": placeholder_height if span is None else extent + 7,
                         "rx": 5,
                         "data-cut-off-placeholder": number if span is None else None,
                         "class": "plate-cut-off-row"
@@ -163,7 +178,7 @@ def plate(
                         "x": x + 2,
                         "y": 4,
                         "width": lane - 4,
-                        "height": tip + 7,
+                        "height": extent + 7,
                         "rx": 5,
                         "class": "plate-leaf-target",
                         "role": "button",
@@ -209,7 +224,8 @@ def plate(
                         "d": profile.path if profile else shape,
                         "transform": transform,
                         "vector-effect": "non-scaling-stroke" if profile else None,
-                        "data-blade-shape": blade_shape,
+                        "data-blade-shape": shapes[number],
+                        "fill-rule": "evenodd",
                         "class": "plate-latest"
                         if expanding or status.startswith("Last measured")
                         else "plate-approximate"
@@ -275,7 +291,21 @@ def plate(
             ]
         )
     width = max(222 if legends else 0, int(x + 2))
-    y = base + blade_height + 13
+    y = (
+        base
+        + max(
+            blade_height,
+            max(
+                (
+                    (1 + profiles[n].tip_overhang) * length * scale
+                    for n, length, _, _ in rows
+                    if length and profiles[n]
+                ),
+                default=0,
+            ),
+        )
+        + 13
+    )
     band_summaries = []
     for title, bands in legends:
         graphic.append(
@@ -353,9 +383,9 @@ def plate(
             if longest
             else "",
             " Missing widths are estimated from the selected outline."
-            if profile
-            and any(
-                length is not None and width is None for _, length, width, _ in rows
+            if any(
+                profiles[n] and length is not None and width is None
+                for n, length, width, _ in rows
             )
             else "",
             " Blank yellow boxes mark cut-off leaves without recorded lengths."

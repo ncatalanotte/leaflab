@@ -78,6 +78,9 @@ document.addEventListener("click", (event) => {
   if (button.dataset.collectionForm === "collection_hardened") {
     Shiny.setInputValue("historical_form", crypto.randomUUID(), {priority:"event"});
   }
+  if (button.dataset.collectionForm === "collection_leaf") {
+    document.querySelector("[data-leaf-outline]")?.dispatchEvent(new Event("leaflab-reset-outline"));
+  }
   showCollectionForm(button.dataset.collectionForm);
 });
 
@@ -93,6 +96,10 @@ function showCollectionForm(id) {
 }
 
 Shiny.addCustomMessageHandler("leaflab.openPlantForm", _message => showCollectionForm("collection_plant"));
+Shiny.addCustomMessageHandler("leaflab.closeLeafForm", _message => {
+  document.querySelector("[data-leaf-outline]")?.dispatchEvent(new Event("leaflab-reset-outline"));
+  showCollectionForm(null);
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;

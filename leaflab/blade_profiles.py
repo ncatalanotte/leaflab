@@ -14,6 +14,7 @@ class BladeProfile:
     attachment_x: float
     tip_x: float
     lobe_height: float
+    tip_overhang: float = 0.0
 
 
 BLADE_PROFILES = {

@@ -1,0 +1,45 @@
+import base64
+
+import numpy as np
+import pytest
+
+from leaflab.domain import DomainError
+from leaflab.leaf_trace import reviewed_trace
+from leaflab.specimen_plate import plate
+
+
+def test_reviewed_trace_preserves_holes_and_scales_as_a_leaf_override():
+    mask = np.zeros((80, 60), dtype=np.uint8)
+    mask[8:72, 10:50] = 1
+    mask[28:44, 22:38] = 0
+    trace = reviewed_trace(
+        dict(
+            width=60,
+            height=80,
+            mask=base64.b64encode(mask.tobytes()).decode(),
+            attachment=[30, 8],
+            tip=[30, 72],
+        )
+    )
+    assert trace["path"].count(" Z") == 2
+    assert trace["width_ratio"] == pytest.approx(40 / 64)
+    leaf = dict(
+        id=1,
+        number=1,
+        status="hardened",
+        final=8,
+        width=3,
+        final_quality="observed",
+        blade_shape="photo",
+        blade_trace=trace,
+    )
+    result = str(plate([leaf], [], "Demo", blade_shape="veitchii"))
+    assert 'data-blade-shape="photo"' in result
+    assert 'fill-rule="evenodd"' in result
+    assert "scale(58.5 156.0)" in result
+
+
+@pytest.mark.parametrize("payload", [None, {"width": 9999, "height": 80, "mask": "A"}])
+def test_trace_requires_valid_reviewed_geometry(payload):
+    with pytest.raises(DomainError, match="Review the trace"):
+        reviewed_trace(payload)

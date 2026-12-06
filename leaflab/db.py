@@ -48,7 +48,7 @@ def insert(conn, table, **values):
     columns = ", ".join(values)
     placeholders = ", ".join(
         f"CAST(:{key} AS jsonb)"
-        if key in {"snapshot", "diagnostics", "attributes"}
+        if key in {"snapshot", "diagnostics", "attributes", "blade_trace"}
         else f":{key}"
         for key in values
     )

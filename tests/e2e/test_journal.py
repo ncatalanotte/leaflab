@@ -192,10 +192,11 @@ def test_mobile_journal(page):
     expect(placeholder).to_be_visible()
     expect(placeholder).to_have_css("fill", "rgb(255, 240, 179)")
     expect(specimen.locator('[data-leaf-axis="3"]')).to_have_count(0)
-    lengths = specimen.locator("path[data-length-in]").evaluate_all(
-        "paths => paths.map(path => Number(path.dataset.lengthIn))"
+    numbers = specimen.locator("svg text.plate-index").evaluate_all(
+        "labels => labels.map(label => label.textContent.match(/^Leaf (\\d+)$/)?.[1])"
+        ".filter(Boolean).map(Number)"
     )
-    assert lengths == sorted(lengths, reverse=True)
+    assert numbers == [4, 3, 1]
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="Measurement", exact=True).click()
     expect(

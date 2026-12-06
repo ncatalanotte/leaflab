@@ -40,25 +40,25 @@ def test_blades_use_a_common_scale_and_distinguish_latest_measurements():
     ]
     active = [{"id": 3, "last_length": 6, "damaged": True}]
     assert blade_rows(leaves, active) == [
-        (1, 4, 2, "Final"),
-        (2, 8, None, "Final"),
-        (3, 6, None, "Expanding · remaining blade"),
         (4, 4, None, "Approx. final"),
+        (3, 6, None, "Expanding · remaining blade"),
+        (2, 8, None, "Final"),
+        (1, 4, 2, "Final"),
     ]
     artwork = plate(leaves, active, "Test plant").children[0].children[0]
     blades = [path for path in artwork.children if "data-blade-span" in path.attrs]
     spans = [float(path.attrs["data-blade-span"]) for path in blades]
-    assert spans == pytest.approx([156, 117, 78, 78])
+    assert spans == pytest.approx([78, 117, 156, 78])
     assert float(blades[3].attrs["data-width-in"]) == 2
     assert blades[1].attrs["class"] == "plate-latest"
-    assert blades[2].attrs["class"] == "plate-approximate"
+    assert blades[0].attrs["class"] == "plate-approximate"
     assert "EXPANDING" in str(artwork)
     assert "6.00 in rem." in str(artwork)
     axes = [line for line in artwork.children if "data-leaf-axis" in line.attrs]
     assert len({line.attrs["y1"] for line in axes}) == 1
     assert all(line.attrs["x1"] == line.attrs["x2"] for line in axes)
     assert all(float(line.attrs["y2"]) > float(line.attrs["y1"]) for line in axes)
-    assert [line.attrs["data-leaf-axis"] for line in axes] == ["2", "3", "4", "1"]
+    assert [line.attrs["data-leaf-axis"] for line in axes] == ["4", "3", "2", "1"]
 
 
 def test_forecast_tail_does_not_shrink_the_measured_blades():
@@ -126,7 +126,7 @@ def test_unmeasured_cut_off_leaf_reserves_its_place_without_a_blade(include_meas
         )
 
 
-def test_longest_blade_leads_when_newest_leaf_has_no_length():
+def test_newest_cut_off_leaf_leads_even_without_a_length():
     measured = dict(
         id=1, number=1, status="hardened", final_quality="observed", final=4, width=2
     )
@@ -136,4 +136,4 @@ def test_longest_blade_leads_when_newest_leaf_has_no_length():
     marker = next(
         tag for tag in artwork.children if "data-cut-off-placeholder" in tag.attrs
     )
-    assert float(axis.attrs["x1"]) < float(marker.attrs["x"])
+    assert float(marker.attrs["x"]) < float(axis.attrs["x1"])

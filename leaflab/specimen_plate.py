@@ -8,7 +8,7 @@ from .forecast_bands import MASS
 def blade_rows(leaves, active):
     readings = {row["id"]: row for row in active}
     result = []
-    for leaf in sorted(leaves, key=lambda row: row["number"]):
+    for leaf in sorted(leaves, key=lambda row: row["number"], reverse=True):
         if (
             leaf["status"] in {"length_stable", "hardened"}
             and leaf["final_quality"] in {"observed", "approximate"}
@@ -73,21 +73,9 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
 
     forecasts = forecasts or {}
     cut_off_leaves = {leaf["number"] for leaf in leaves if leaf.get("cut_off")}
-    measured = sorted(
-        (row for row in rows if row[1] is not None),
-        key=lambda row: (row[1], row[0]),
-        reverse=True,
+    longest = max(
+        (length for _, length, _, _ in rows if length is not None), default=None
     )
-    longest = measured[0][1] if measured else None
-    # Keep unmeasured markers in their reverse-number slots, with the longest blade first.
-    ordered = measured.copy()
-    for position, row in enumerate(reversed(rows)):
-        if row[1] is None:
-            ordered.insert(position, row)
-    if measured and ordered[0][1] is None:
-        ordered.remove(measured[0])
-        ordered.insert(0, measured[0])
-    rows = ordered
     base = 53
     placeholder_height = 84
     blade_height = 156 if longest else placeholder_height
@@ -313,7 +301,7 @@ def plate(leaves, active, name, forecasts=None, width_forecasts=None):
             aria_label="Leaf illustration, scroll horizontally when needed",
         ),
         ui.tags.figcaption(
-            "Blades are ordered longest to shortest on one scale. Attachment ends align at the top. Shapes are schematic and measured widths are to scale."
+            "Leaves are shown newest to oldest. Blades share one scale. Attachment ends align at the top. Shapes are schematic and measured widths are to scale."
             if longest
             else "",
             " Blank yellow boxes mark cut-off leaves without recorded lengths."

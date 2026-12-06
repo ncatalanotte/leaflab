@@ -147,6 +147,13 @@ def test_mobile_journal(page):
     expect(
         page.get_by_role("heading", name="Leaf 2 · Hardened", exact=True)
     ).to_be_visible()
+    open_details(page, "Edit final dimensions")
+    page.get_by_label("Clear recorded length and width", exact=True).check()
+    expect(page.locator("#edit_historical_length")).to_be_hidden()
+    expect(page.locator("#edit_historical_width")).to_be_hidden()
+    page.get_by_role("button", name="Save final dimensions", exact=True).click()
+    expect(page.locator("#notice")).to_have_text("Final dimensions cleared.")
+    expect(page.get_by_text("No dimensions recorded.", exact=True)).to_be_visible()
     page.get_by_role("button", name=nickname, exact=True).click()
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="Hardened leaf", exact=True).click()

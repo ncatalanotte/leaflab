@@ -2195,6 +2195,7 @@ def server(input, output, session):
     @reactive.effect
     @reactive.event(input.update_hardened_dimensions)
     def update_hardened_dimensions():
+        clear = input.edit_historical_clear()
         action(
             lambda owner: service.correct_hardened_dimensions(
                 owner,
@@ -2203,8 +2204,9 @@ def server(input, output, session):
                 width=input.edit_historical_width(),
                 unit=input.edit_historical_unit(),
                 quality=input.edit_historical_quality(),
+                clear=clear,
             ),
-            "Final dimensions saved.",
+            "Final dimensions cleared." if clear else "Final dimensions saved.",
         )
 
     def care_form(local_zone, has_leaf):
@@ -2655,7 +2657,7 @@ def server(input, output, session):
         return ui.tags.details(
             ui.tags.summary("Leaf status"),
             ui.p(
-                "Cut-off leaves keep their recorded dimensions and appear in yellow in Collection."
+                "Cut-off leaves with recorded dimensions appear in yellow in Collection."
             ),
             route_button(
                 "Undo cut-off mark" if cut_off else "Mark as cut off",
@@ -2727,24 +2729,30 @@ def server(input, output, session):
                 ui.p(leaf["notes"]) if leaf["notes"] else None,
                 ui.tags.details(
                     ui.tags.summary("Edit final dimensions"),
-                    ui.input_text(
-                        "edit_historical_length",
-                        "Final blade length",
-                        value=str(leaf["final"] or ""),
+                    ui.input_checkbox(
+                        "edit_historical_clear", "Clear recorded length and width"
                     ),
-                    ui.input_text(
-                        "edit_historical_width",
-                        "Final blade width (optional)",
-                        value=str(leaf["width"] or ""),
-                    ),
-                    ui.input_select(
-                        "edit_historical_unit", "Dimension unit", ["in", "cm"]
-                    ),
-                    ui.input_select(
-                        "edit_historical_quality",
-                        "Dimension quality",
-                        {"observed": "Measured", "approximate": "Approximate"},
-                        selected=leaf["final_quality"] or "observed",
+                    ui.panel_conditional(
+                        "!input.edit_historical_clear",
+                        ui.input_text(
+                            "edit_historical_length",
+                            "Final blade length",
+                            value=str(leaf["final"] or ""),
+                        ),
+                        ui.input_text(
+                            "edit_historical_width",
+                            "Final blade width (optional)",
+                            value=str(leaf["width"] or ""),
+                        ),
+                        ui.input_select(
+                            "edit_historical_unit", "Dimension unit", ["in", "cm"]
+                        ),
+                        ui.input_select(
+                            "edit_historical_quality",
+                            "Dimension quality",
+                            {"observed": "Measured", "approximate": "Approximate"},
+                            selected=leaf["final_quality"] or "observed",
+                        ),
                     ),
                     ui.input_action_button(
                         "update_hardened_dimensions",

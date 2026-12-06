@@ -271,8 +271,18 @@ class Service:
             else "Final dimensions only; no expansion observations.",
         )
 
-    def correct_hardened_dimensions(self, owner, leaf, *, length, width, unit, quality):
-        if quality not in {"observed", "approximate"}:
+    def correct_hardened_dimensions(
+        self,
+        owner,
+        leaf,
+        *,
+        length=None,
+        width=None,
+        unit="in",
+        quality="observed",
+        clear=False,
+    ):
+        if not clear and quality not in {"observed", "approximate"}:
             raise DomainError("Choose the quality of the final dimensions.")
         with transaction(self.engine, owner) as conn:
             item = self._lock(conn, owner, leaf)
@@ -282,11 +292,13 @@ class Service:
                 )
             return one(
                 conn,
-                """UPDATE leaflab.leaves SET final=:length, width=COALESCE(:width,width),
+                """UPDATE leaflab.leaves SET final=:length,
+                width=CASE WHEN :clear THEN NULL ELSE COALESCE(:width,width) END,
                 final_quality=:quality WHERE owner_id=:o AND id=:id RETURNING *""",
-                length=inches(length, unit),
-                width=inches(width, unit) if width else None,
-                quality=quality,
+                length=None if clear else inches(length, unit),
+                width=inches(width, unit) if width and not clear else None,
+                quality=None if clear else quality,
+                clear=clear,
                 o=owner.id,
                 id=item["id"],
             )

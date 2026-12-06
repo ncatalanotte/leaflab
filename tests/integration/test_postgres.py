@@ -541,6 +541,14 @@ def test_hardened_history_records_dimensions_without_observations_or_forecasts(s
     )
     assert revised["final"] == Decimal("12.5") and revised["width"] == 6
     assert revised["hardened_at"] is None
+    with pytest.raises(DomainError, match="positive length"):
+        service.correct_hardened_dimensions(owner, historical["id"], length="0")
+    service.set_leaf_cut_off(owner, historical["id"], cut_off=True)
+    cleared = service.correct_hardened_dimensions(owner, historical["id"], clear=True)
+    assert cleared["final"] is cleared["width"] is cleared["final_quality"] is None
+    assert cleared["cut_off"] and cleared["number"] == historical["number"]
+    assert service.get_active_measurements(owner, historical["id"]) == []
+    assert service.get_forecast_history(owner, historical["id"]) == []
     assert (
         next(
             row

@@ -9,7 +9,7 @@ def all_leaves(engine, owner):
     with transaction(engine, owner) as conn:
         return rows(
             conn,
-            """SELECT l.id, l.plant_id, l.number, l.status, l.emergence, l.final, l.stable_at,
+            """SELECT l.id, l.plant_id, l.number, l.status, l.emergence, l.final, l.width, l.final_quality, l.stable_at,
             p.nickname, p.species, p.archived
             FROM leaflab.leaves l JOIN leaflab.plants p
                 ON p.id=l.plant_id AND p.owner_id=l.owner_id

@@ -626,3 +626,36 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .print-label svg { display: block; width: min(100%, 19rem); height: auto; }
 .label-code { margin-bottom: .25rem; }
 .label-preview .btn { margin-top: .6rem; }
+
+.species-register { margin-block: 1rem; }
+.species-disclosure { background: var(--paper); }
+.species-disclosure > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .7rem;
+  padding-block: .25rem;
+  list-style: none;
+}
+.species-disclosure > summary::-webkit-details-marker { display: none; }
+.species-disclosure > summary::after { content: "+"; font-size: 1.25rem; }
+.species-disclosure[open] > summary::after { content: "−"; }
+.species-disclosure .leaf-record-title { overflow-wrap: anywhere; }
+.species-disclosure summary > .plant-phase { margin: 0; }
+.species-specimens { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: .85rem; }
+.species-specimens .specimen-body h3 { margin: 0; }
+.species-specimens .specimen-body h3 .journal-link { font: inherit; text-align: left; }
+.specimen-visuals { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); align-items: start; gap: .7rem; margin-top: .65rem; }
+.specimen-visuals .plant-photo { max-height: 19rem; border-radius: .4rem; }
+.specimen-plate { margin: .6rem 0 0; min-width: 0; }
+.specimen-plate svg { display: block; width: 100%; max-width: 31rem; }
+.specimen-plate figcaption, .plate-note { color: var(--muted); font-size: .8rem; }
+.plate-index { font: 650 11px var(--sans); fill: var(--forest-dark); }
+.plate-measurement { font: 10px var(--mono); fill: var(--ink); }
+.plate-final { fill: #dce9d9; stroke: var(--forest); }
+.plate-latest { fill: #f0f3eb; stroke: var(--forest); stroke-dasharray: 3 2; }
+.plate-vein, .plate-ruler { stroke: var(--forest); fill: none; }
+@media (max-width: 660px) {
+  .specimen-visuals { grid-template-columns: 1fr; }
+  .specimen-visuals .plant-photo { max-height: 15rem; }
+}

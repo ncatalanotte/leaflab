@@ -32,7 +32,7 @@ def test_mobile_journal(page):
         pytest.skip("Set LEAFLAB_TEST_APP_URL to the isolated loopback app")
     page.set_viewport_size({"width": 390, "height": 844})
     errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
     page.goto(url)
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
     expect(page.get_by_role("tab", name="Collection")).to_have_count(0)
@@ -58,9 +58,7 @@ def test_mobile_journal(page):
     page.get_by_role("button", name="Start leaf", exact=True).click()
     expect(page.locator("#notice")).to_contain_text("Leaf started")
     page.get_by_role("button", name="All plants", exact=True).click()
-    page.get_by_role(
-        "button", name="Open species Anthurium browser test", exact=True
-    ).click()
+    page.locator("summary[data-species-key='anthurium browser test']").click()
     page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
     expect(page.get_by_role("heading", name="Active leaves")).to_be_visible()
     page.get_by_role("button", name="Open Leaf 1", exact=True).click()
@@ -111,7 +109,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
-    page.locator("[data-journal-route=species]").first.click()
+    page.locator("summary[data-species-key]").first.click()
     page.get_by_role("button", name="Open North window", exact=True).click()
     page.get_by_role("button", name="Open Leaf 3", exact=True).click()
     open_details(page, "Retry or choose a future target")

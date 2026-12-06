@@ -63,6 +63,7 @@ from leaflab.presentation import (
 )
 from leaflab.scoring import assessment
 from leaflab.service import DAY, TABLES, Service, export_csv, json_data
+from leaflab.specimen_plate import plate
 
 config = Config.load()
 service = Service(engine_for(config.database))
@@ -1275,20 +1276,6 @@ def server(input, output, session):
                 return ui.TagList(
                     route_button("All plants", "collection"), ui.h1(pot["name"])
                 )
-            if species_choice():
-                scientific = next(
-                    (
-                        species_name(row["species"])
-                        for row in plants()
-                        if species_name(row["species"]).casefold() == species_choice()
-                    ),
-                    "",
-                )
-                if scientific:
-                    return ui.TagList(
-                        route_button("All plants", "collection"),
-                        ui.h1(ui.tags.em(scientific)),
-                    )
             return ui.h1("Collection")
         return ui.TagList(
             ui.h1(plant["nickname"]),
@@ -1618,106 +1605,111 @@ def server(input, output, session):
         for item in plants():
             name = species_name(item["species"])
             grouped.setdefault(name.casefold(), (name, []))[1].append(item)
-        if not species_choice():
-            return ui.TagList(
-                ui.div(
-                    *(
-                        route_button(
-                            ui.TagList(
-                                ui.span(name, class_="leaf-record-title"),
-                                ui.span(
-                                    f"{len(items)} {'plant' if len(items) == 1 else 'plants'}",
-                                    class_="plant-phase",
-                                ),
-                            ),
-                            "species",
-                            value=key,
-                            class_="leaf-record",
-                            aria_label=f"Open species {name}",
-                        )
-                        for key, (name, items) in sorted(grouped.items())
-                    ),
-                    class_="leaf-records",
-                )
-                if grouped
-                else ui.p("Add a plant to start tracking its leaves."),
-                ui.tags.details(
-                    ui.tags.summary("Pots"),
-                    ui.div(
-                        *(
-                            route_button(
-                                f"{pot['name']} · {size_text(pot)}",
-                                "pot",
-                                value=str(pot["id"]),
-                            )
-                            for pot in data["pots"]
-                        )
-                    ),
-                )
-                if data["pots"]
-                else None,
-            )
         covers = photos.latest(owner) if config.auth_url else {}
         by_plant = {}
         for leaf in owned_leaves():
             by_plant.setdefault(leaf["plant_id"], []).append(leaf)
-        cards = []
-        specimens = grouped.get(species_choice(), ("", []))[1]
-        nickname_counts = {}
-        for item in specimens:
-            key = item["nickname"].casefold()
-            nickname_counts[key] = nickname_counts.get(key, 0) + 1
-        for item in specimens:
-            duplicate = nickname_counts[item["nickname"].casefold()] > 1
-            short_id = label_code("PLT", item["id"])[-5:]
-            card_name = (
-                f"{item['nickname']} · {short_id}" if duplicate else item["nickname"]
-            )
-            active_count = sum(
-                row["status"] in {"expanding", "pre_emergence"}
-                for row in by_plant.get(item["id"], [])
-            )
-            cards.append(
-                ui.tags.article(
-                    photo_image(
-                        covers[item["id"]],
-                        f"Latest photo of {item['nickname']}",
-                        enlarge=False,
-                    )
-                    if item["id"] in covers
-                    else None,
-                    ui.div(
-                        ui.h3(
-                            route_button(
-                                card_name,
-                                "plant",
-                                value=str(item["id"]),
-                                class_="specimen-open",
-                                aria_label=f"Open {card_name}",
-                            )
-                        ),
-                        ui.p(item["variegation"], class_="plant-species"),
-                        ui.p(
-                            pot_map[occupancy[item["id"]]]["name"]
-                            if occupancy.get(item["id"])
-                            else "No pot assigned",
-                            class_="plant-species",
-                        ),
-                        ui.p(
-                            "Archived"
-                            if item["archived"]
-                            else f"{active_count} active {'leaf' if active_count == 1 else 'leaves'}",
-                            class_="plant-phase",
-                        ),
-                        class_="specimen-body",
-                    ),
-                    class_="specimen-card",
+        readings_by_plant = {}
+        for reading in active_items():
+            readings_by_plant.setdefault(reading["plant_id"], []).append(reading)
+
+        def specimen_cards(specimens):
+            counts = {}
+            for item in specimens:
+                key = item["nickname"].casefold()
+                counts[key] = counts.get(key, 0) + 1
+            cards = []
+            for item in specimens:
+                key = item["id"]
+                plant_leaves = by_plant.get(key, [])
+                plant_pot = pot_map.get(occupancy.get(key))
+                short_id = label_code("PLT", key)[-5:]
+                card_name = (
+                    f"{item['nickname']} · {short_id}"
+                    if counts[item["nickname"].casefold()] > 1
+                    else item["nickname"]
                 )
+                cards.append(
+                    ui.tags.article(
+                        ui.div(
+                            ui.h3(
+                                route_button(
+                                    card_name,
+                                    "plant",
+                                    value=str(key),
+                                    aria_label=f"Open {card_name}",
+                                    class_="btn journal-link",
+                                )
+                            ),
+                            ui.p(
+                                " · ".join(
+                                    [
+                                        item["variegation"],
+                                        plant_pot["name"]
+                                        if plant_pot
+                                        else "No pot assigned",
+                                    ]
+                                    + (["Archived"] if item["archived"] else [])
+                                ),
+                                class_="plant-species",
+                            ),
+                            ui.div(
+                                photo_image(
+                                    covers[key], f"Latest photo of {item['nickname']}"
+                                )
+                                if key in covers
+                                else None,
+                                plate(
+                                    plant_leaves,
+                                    readings_by_plant.get(key, []),
+                                    card_name,
+                                ),
+                                class_="specimen-visuals" if key in covers else "",
+                            ),
+                            class_="specimen-body",
+                        ),
+                        class_="specimen-card",
+                    )
+                )
+            return ui.div(*cards, class_="species-specimens")
+
+        return ui.TagList(
+            ui.div(
+                *(
+                    ui.tags.details(
+                        ui.tags.summary(
+                            ui.span(ui.tags.em(name), class_="leaf-record-title"),
+                            ui.span(
+                                f"{len(items)} {'plant' if len(items) == 1 else 'plants'}",
+                                class_="plant-phase",
+                            ),
+                            data_species_key=key,
+                        ),
+                        specimen_cards(items),
+                        open=species_choice() == key,
+                        class_="species-disclosure",
+                    )
+                    for key, (name, items) in sorted(grouped.items())
+                ),
+                class_="species-register",
             )
-        return (
-            ui.div(*cards, class_="cards")
-            if cards
-            else ui.p("Add a plant to start tracking its leaves.")
+            if grouped
+            else ui.p("Add a plant to start tracking its leaves."),
+            ui.tags.details(
+                ui.tags.summary("Pots"),
+                ui.div(
+                    *(
+                        route_button(
+                            f"{pot['name']} · {size_text(pot)}",
+                            "pot",
+                            value=str(pot["id"]),
+                        )
+                        for pot in data["pots"]
+                    )
+                ),
+            )
+            if data["pots"]
+            else None,
         )
 
     @reactive.effect

@@ -1,4 +1,38 @@
+function downloadPlate(button) {
+  const original = button.closest(".specimen-plate").querySelector("svg");
+  const copy = original.cloneNode(true);
+  const propertyNames = ["fill", "stroke", "stroke-dasharray", "stroke-width",
+    "font-family", "font-weight", "font-size"];
+  const originals = original.querySelectorAll("*");
+  copy.querySelectorAll("*").forEach((element, index) => {
+    const style = getComputedStyle(originals[index]);
+    propertyNames.forEach(property => element.style.setProperty(property, style.getPropertyValue(property)));
+  });
+  const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  title.textContent = original.getAttribute("aria-label");
+  copy.prepend(title);
+  const note = document.createElementNS("http://www.w3.org/2000/svg", "desc");
+  note.textContent = button.closest("figure").querySelector("figcaption").textContent;
+  copy.prepend(note);
+  const source = new XMLSerializer().serializeToString(copy);
+  const url = URL.createObjectURL(new Blob([source], { type: "image/svg+xml;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  const name = button.dataset.downloadPlate.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+  link.download = `${name || "LeafLab"}-blade-illustration.svg`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 document.addEventListener("click", (event) => {
+  const plate = event.target.closest("[data-download-plate]");
+  if (plate) {
+    downloadPlate(plate);
+    return;
+  }
+
   const route = event.target.closest("[data-journal-route]");
   if (route) {
     if (["collection", "species", "pot", "plant", "leaf", "log_leaf", "propagation"].includes(route.dataset.journalRoute)) {

@@ -6,6 +6,7 @@ from shiny import ui
 
 from .blade_profiles import BLADE_PROFILES, BladeProfile
 from .forecast_bands import MASS
+from .leaf_trace import effective_outline
 
 
 def _painted_variegation(profile, transform, number):
@@ -99,7 +100,7 @@ def blade_rows(leaves, active):
             )
         elif leaf.get("cut_off"):
             result.append((leaf["number"], None, None, "Cut off"))
-        elif leaf.get("blade_trace"):
+        elif effective_outline(leaf)[1]:
             result.append((leaf["number"], None, None, "Photo outline"))
     return result
 
@@ -153,12 +154,11 @@ def plate(
     longest = max(
         (length for _, length, _, _ in rows if length is not None), default=None
     )
-    shapes = {leaf["number"]: leaf.get("blade_shape") or blade_shape for leaf in leaves}
+    outlines = {leaf["number"]: effective_outline(leaf) for leaf in leaves}
+    shapes = {number: shape or blade_shape for number, (shape, _) in outlines.items()}
     profiles = {
-        leaf["number"]: BladeProfile(**leaf["blade_trace"])
-        if leaf.get("blade_trace")
-        else BLADE_PROFILES.get(shapes[leaf["number"]])
-        for leaf in leaves
+        number: BladeProfile(**trace) if trace else BLADE_PROFILES.get(shapes[number])
+        for number, (_, trace) in outlines.items()
     }
     placeholder_height = 84
     blade_height = 156 if longest else placeholder_height

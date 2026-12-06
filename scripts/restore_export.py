@@ -59,6 +59,7 @@ def restore_export(engine, owner, exported):
                         "nursery_label": None,
                         "initial_pot_id": None,
                         "initial_pot_on": None,
+                        "reuse_blade_trace": False,
                         **record,
                     }
                 if table == "measurements":
@@ -89,6 +90,7 @@ def restore_export(engine, owner, exported):
                             (
                                 "blade_shape",
                                 "blade_trace",
+                                "outline_override",
                                 "fenestrations_left",
                                 "fenestrations_right",
                             )
@@ -106,7 +108,13 @@ def restore_export(engine, owner, exported):
                     **{
                         field: json_data(value)
                         if field
-                        in {"snapshot", "diagnostics", "attributes", "blade_trace"}
+                        in {
+                            "snapshot",
+                            "diagnostics",
+                            "attributes",
+                            "blade_trace",
+                            "outline_override",
+                        }
                         and value is not None
                         else value
                         for field, value in record.items()

@@ -20,6 +20,15 @@ VARIEGATION_COLORS = {
 }
 
 
+def effective_outline(leaf):
+    override = leaf.get("outline_override")
+    return (
+        (override["shape"], override.get("trace"))
+        if override
+        else (leaf.get("blade_shape"), leaf.get("blade_trace"))
+    )
+
+
 def latest_outline_source(leaves):
     return max(
         (

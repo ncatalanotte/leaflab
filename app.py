@@ -52,7 +52,7 @@ from leaflab.insights import (
 )
 from leaflab.leaf_trace import (
     VARIEGATION_COLORS,
-    copy_outline,
+    effective_outline,
     latest_outline_source,
     reviewed_trace,
     selected_paint_color,
@@ -226,7 +226,7 @@ def trace_brush(prefix):
 
 
 def leaf_outline_choices(source=None):
-    choices = {"inherit": "Use the plant's general outline"}
+    choices = {"inherit": "Use the plant default"}
     if source:
         choices["saved_trace"] = f"Saved plant outline · Leaf {source['number']}"
     return {**choices, **BLADE_SHAPE_CHOICES, "photo": "Trace from photo"}
@@ -1509,7 +1509,7 @@ def server(input, output, session):
                 leaf["final"] or current.get("last_length"),
                 leaf["width"] or current.get("last_width"),
             )
-            trace = leaf["blade_trace"] or {}
+            trace = effective_outline(leaf)[1] or {}
             variegation = trace.get("variegation")
             styles = [
                 style.title()
@@ -2301,7 +2301,6 @@ def server(input, output, session):
                         VARIEGATION,
                         selected=plant["variegation"],
                     ),
-                    blade_shape_picker("edit_blade_shape", plant["blade_shape"]),
                     ui.input_text(
                         "edit_nursery",
                         "Nursery label",
@@ -2311,6 +2310,7 @@ def server(input, output, session):
                         "save_plant_identity", "Save identification"
                     ),
                 ),
+                plant_outline_control(plant),
                 ui.tags.details(
                     ui.tags.summary("Pot and move history"),
                     ui.p(
@@ -2550,6 +2550,35 @@ def server(input, output, session):
             ui.update_select("plant_blade_shape", selected="standard")
             await session.send_custom_message("leaflab.closePlantForm", {})
 
+    def plant_outline_control(plant):
+        source = saved_outline_source()
+        choices = dict(BLADE_SHAPE_CHOICES)
+        if source:
+            choices["saved_trace"] = f"Latest saved trace · Leaf {source['number']}"
+        default = (
+            "saved_trace"
+            if plant["reuse_blade_trace"] and source
+            else plant["blade_shape"]
+        )
+        return ui.tags.details(
+            ui.tags.summary("Plant default outline"),
+            ui.p("New leaves use this outline unless you choose a different one."),
+            ui.input_select(
+                "plant_default_outline", "Default outline", choices, selected=default
+            ),
+            ui.input_action_button("save_plant_outline", "Save plant default"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_plant_outline)
+    def save_plant_outline():
+        action(
+            lambda owner: service.set_plant_outline(
+                owner, selected_plant(), input.plant_default_outline()
+            ),
+            "Plant default outline saved.",
+        )
+
     @reactive.effect
     @reactive.event(input.save_plant_identity)
     def save_plant_identity():
@@ -2564,7 +2593,6 @@ def server(input, output, session):
                 cultivar=input.edit_cultivar(),
                 variegation=input.edit_variegation(),
                 nursery_label=input.edit_nursery(),
-                blade_shape=input.edit_blade_shape(),
             )
             species_choice.set(scientific.casefold())
 
@@ -2586,12 +2614,7 @@ def server(input, output, session):
     def reviewed_leaf_outline(prefix):
         outline = input[f"{prefix}_leaf_outline"]()
         if outline == "saved_trace":
-            source = saved_outline_source()
-            if not source:
-                raise DomainError(
-                    "Trace a leaf on this plant before reusing its outline."
-                )
-            return "photo", json_data(copy_outline(source))
+            return outline, None
         if outline not in {"inherit", "photo", *BLADE_SHAPE_CHOICES}:
             raise DomainError("Choose a leaf outline.")
         trace_id = f"{prefix}_confirmed_leaf_trace"
@@ -3372,8 +3395,50 @@ def server(input, output, session):
             "Leaf variegation saved.",
         )
 
+    def edit_leaf_outline_control(leaf):
+        choices = {
+            "original": "Original outline",
+            "inherit": "Use the current plant default",
+            **BLADE_SHAPE_CHOICES,
+        }
+        original = leaf["blade_shape"]
+        original_label = (
+            "Photo trace"
+            if original == "photo"
+            else BLADE_SHAPE_CHOICES.get(original, "Plant outline")
+        )
+        choices["original"] = f"Original outline · {original_label}"
+        if source := saved_outline_source():
+            choices["saved_trace"] = f"Saved plant outline · Leaf {source['number']}"
+        shape, trace = effective_outline(leaf)
+        label = (
+            "Photo trace" if trace else BLADE_SHAPE_CHOICES.get(shape, "Plant outline")
+        )
+        override = leaf["outline_override"]
+        selection = ("saved_trace" if trace else shape) if override else "original"
+        return ui.tags.details(
+            ui.tags.summary(f"Edit leaf outline · {label}"),
+            ui.input_select(
+                "edit_leaf_outline",
+                "Outline for this leaf",
+                choices,
+                selected=selection if selection in choices else "original",
+            ),
+            ui.input_action_button("save_leaf_outline", "Save leaf outline"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_leaf_outline)
+    def save_leaf_outline():
+        action(
+            lambda owner: service.set_leaf_outline(
+                owner, selected_leaf(), input.edit_leaf_outline()
+            ),
+            "Leaf outline saved.",
+        )
+
     def trace_variegation_control(leaf):
-        trace = leaf["blade_trace"]
+        trace = effective_outline(leaf)[1]
         if not trace:
             return None
         return ui.tags.details(
@@ -3516,6 +3581,7 @@ def server(input, output, session):
                 )
                 if not leaf["cut_off"] or leaf["final"] is not None
                 else None,
+                edit_leaf_outline_control(leaf),
                 trace_variegation_control(leaf),
                 fenestration_control(leaf),
                 cut_off_control(leaf),
@@ -3751,6 +3817,7 @@ def server(input, output, session):
                 ),
                 class_="headlines",
             ),
+            edit_leaf_outline_control(leaf),
             trace_variegation_control(leaf),
             fenestration_control(leaf),
             cut_off_control(leaf),

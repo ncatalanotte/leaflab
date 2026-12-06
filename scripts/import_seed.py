@@ -54,7 +54,8 @@ def convert(owner, table, record, columns):
         key: uuid5(owner.id, value)
         if key in UUID_FIELDS and value is not None
         else json_data(value)
-        if key in {"attributes", "snapshot", "diagnostics", "blade_trace"}
+        if key
+        in {"attributes", "snapshot", "diagnostics", "blade_trace", "outline_override"}
         and value is not None
         else value
         for key, value in record.items()

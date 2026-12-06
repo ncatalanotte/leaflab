@@ -9,10 +9,16 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from .blade_profiles import BLADE_SHAPE_CHOICES
 from .db import insert, one, rows, transaction
 from .domain import DomainError, inches, local_time, split_at_damage
 from .field import record_forecast
-from .leaf_trace import repaint_trace
+from .leaf_trace import (
+    copy_outline,
+    effective_outline,
+    latest_outline_source,
+    repaint_trace,
+)
 from .model import Reference
 from .model_v2 import VERSION, forecast
 from .remaining import remaining_forecast
@@ -126,17 +132,110 @@ class Service:
                 raise DomainError("Select a leaf")
             return item
 
+    def set_plant_outline(self, owner, plant, choice):
+        with transaction(self.engine, owner) as conn:
+            row = one(
+                conn,
+                "SELECT * FROM leaflab.plants WHERE owner_id=:o AND id=:p FOR UPDATE",
+                o=owner.id,
+                p=plant,
+            )
+            if not row:
+                raise DomainError("Select a plant.")
+            if choice == "saved_trace":
+                self._plant_outline(conn, owner, row, choice)
+            elif choice not in BLADE_SHAPE_CHOICES:
+                raise DomainError("Choose a plant outline.")
+            if choice != "saved_trace" and choice != row["blade_shape"]:
+                conn.execute(
+                    text("""UPDATE leaflab.leaves SET blade_shape=:old
+                            WHERE owner_id=:o AND plant_id=:p AND blade_shape IS NULL"""),
+                    dict(old=row["blade_shape"], o=owner.id, p=plant),
+                )
+            conn.execute(
+                text("""UPDATE leaflab.plants SET blade_shape=:shape, reuse_blade_trace=:reuse
+                        WHERE owner_id=:o AND id=:p"""),
+                dict(
+                    shape=row["blade_shape"] if choice == "saved_trace" else choice,
+                    reuse=choice == "saved_trace",
+                    o=owner.id,
+                    p=plant,
+                ),
+            )
+
+    def _plant_outline(self, conn, owner, plant, choice):
+        use_default = choice == "inherit"
+        if use_default:
+            choice = (
+                "saved_trace" if plant["reuse_blade_trace"] else plant["blade_shape"]
+            )
+        if choice == "saved_trace":
+            source = latest_outline_source(
+                self._records(conn, owner, "leaves", "AND plant_id=:p", p=plant["id"])
+            )
+            if source:
+                return "photo", copy_outline(source)
+            if use_default:
+                return plant["blade_shape"], None
+            raise DomainError("Trace a leaf on this plant before reusing its outline.")
+        if choice not in BLADE_SHAPE_CHOICES:
+            raise DomainError("Choose a leaf outline.")
+        return choice, None
+
+    def set_leaf_outline(self, owner, leaf, choice):
+        with transaction(self.engine, owner) as conn:
+            item = self._lock(conn, owner, leaf)
+            override = None
+            if choice != "original":
+                plant = one(
+                    conn,
+                    "SELECT * FROM leaflab.plants WHERE owner_id=:o AND id=:p",
+                    o=owner.id,
+                    p=item["plant_id"],
+                )
+                shape, trace = self._plant_outline(conn, owner, plant, choice)
+                current_trace = (item["outline_override"] or {}).get("trace")
+                if (
+                    trace
+                    and current_trace
+                    and trace["template_leaf_id"]
+                    == current_trace.get("template_leaf_id")
+                ):
+                    trace = current_trace
+                override = {"shape": shape, "trace": trace}
+            conn.execute(
+                text("""UPDATE leaflab.leaves SET outline_override=CAST(:outline AS jsonb)
+                        WHERE owner_id=:o AND id=:l"""),
+                dict(
+                    outline=json_data(override) if override else None,
+                    o=owner.id,
+                    l=leaf,
+                ),
+            )
+
     def paint_leaf_trace(self, owner, leaf, payload):
         with transaction(self.engine, owner) as conn:
             item = self._lock(conn, owner, leaf)
-            if item["blade_shape"] != "photo" or not item["blade_trace"]:
+            shape, trace = effective_outline(item)
+            if shape != "photo" or not trace:
                 raise DomainError("Choose a leaf with a saved photo trace.")
-            trace = repaint_trace(item["blade_trace"], payload)
-            conn.execute(
-                text("""UPDATE leaflab.leaves SET blade_trace=CAST(:trace AS jsonb)
-                        WHERE owner_id=:owner AND id=:leaf"""),
-                dict(trace=json_data(trace), owner=owner.id, leaf=item["id"]),
-            )
+            updated = repaint_trace(trace, payload)
+            if item["outline_override"]:
+                conn.execute(
+                    text("""UPDATE leaflab.leaves SET outline_override=CAST(:value AS jsonb)
+                            WHERE owner_id=:o AND id=:l"""),
+                    dict(
+                        value=json_data({"shape": shape, "trace": updated}),
+                        o=owner.id,
+                        l=leaf,
+                    ),
+                )
+            else:
+                conn.execute(
+                    text("""UPDATE leaflab.leaves SET blade_trace=CAST(:value AS jsonb)
+                            WHERE owner_id=:o AND id=:l"""),
+                    dict(value=json_data(updated), o=owner.id, l=leaf),
+                )
 
     def set_leaf_fenestrations(self, owner, leaf, *, left, right):
         with transaction(self.engine, owner) as conn:
@@ -200,6 +299,12 @@ class Service:
             ):
                 raise DomainError(
                     "Confirm simultaneous growth to start another active leaf"
+                )
+            if fields.get("blade_shape") in (None, "saved_trace"):
+                choice = fields.get("blade_shape") or "inherit"
+                shape, trace = self._plant_outline(conn, owner, parent, choice)
+                fields.update(
+                    blade_shape=shape, blade_trace=json_data(trace) if trace else None
                 )
             ids = {"id": request_id} if request_id else {}
             leaf = insert(

@@ -60,6 +60,7 @@ function fenestrationSuggestion(mask, width, height, attachment, tip) {
 }
 
 function initialize(editor) {
+  const prefix = editor.dataset.leafOutline;
   const canvas = editor.querySelector("canvas");
   const context = canvas.getContext("2d");
   // Keep the photo picker outside Shiny's automatic file-upload binding.
@@ -78,7 +79,7 @@ function initialize(editor) {
   const paintTools = editor.querySelector("[data-variegation-tools]");
   const paintMode = paintTools.querySelector("select");
   const edit = editor.querySelector("[data-edit-outline]");
-  const modeLabel = editor.querySelector('label[for="leaf-outline-tool"]');
+  const modeLabel = editor.querySelector(`label[for="${prefix}-outline-tool"]`);
   const suggestion = editor.querySelector("[data-fenestration-suggestion]");
   const hint = editor.querySelector("[data-fenestration-hint]");
   let suggestedCounts;
@@ -91,10 +92,10 @@ function initialize(editor) {
 
   editor.querySelector("[data-use-fenestrations]").addEventListener("click", () => {
     if (!suggestedCounts) return;
-    const fields = document.getElementById("new_fenestration_fields");
+    const fields = document.getElementById(`${prefix}_fenestration_fields`);
     fields.open = true;
     for (const side of ["left", "right"]) {
-      const field = fields.querySelector(`#new_fenestrations_${side}`);
+      const field = fields.querySelector(`#${prefix}_fenestrations_${side}`);
       field.value = suggestedCounts[side];
       field.dispatchEvent(new Event("change", {bubbles: true}));
     }
@@ -103,7 +104,7 @@ function initialize(editor) {
   let image, mask, raw, embedding, attachment, tip, prompts, generation = 0, drawing = false, busy = false;
 
   function clearConfirmation() {
-    Shiny.setInputValue("confirmed_leaf_trace", null, {priority: "event"});
+    Shiny.setInputValue(`${prefix}_confirmed_leaf_trace`, null, {priority: "event"});
   }
 
   function render() {
@@ -328,7 +329,7 @@ function initialize(editor) {
       }
     }
     const scale = ([x, y]) => [x * width / canvas.width, y * height / canvas.height];
-    Shiny.setInputValue("confirmed_leaf_trace", {
+    Shiny.setInputValue(`${prefix}_confirmed_leaf_trace`, {
       width, height, mask: btoa(String.fromCharCode(...sampled)),
       attachment: scale(attachment), tip: scale(tip),
       ...(sampledPaint && {variegation: btoa(String.fromCharCode(...sampledPaint))}),

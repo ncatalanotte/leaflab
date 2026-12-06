@@ -28,13 +28,14 @@ TABLES = (
     "forecasts",
     "forecast_points",
     "forecast_scores",
-    "photos",
     "research_choices",
     "field_entries",
     "pot_moves",
     "pot_events",
+    "chops",
     "propagation",
     "propagation_leaves",
+    "photos",
 )
 DAY = timedelta(days=1)
 
@@ -261,6 +262,8 @@ class Service:
         hardened_at=None,
         notes=None,
         request_id=None,
+        blade_shape=None,
+        blade_trace=None,
         fenestrations_left=None,
         fenestrations_right=None,
     ):
@@ -287,6 +290,8 @@ class Service:
             precision="date only",
             notes=notes or None,
             request_id=request_id,
+            blade_shape=blade_shape,
+            blade_trace=blade_trace,
             fenestrations_left=fenestrations_left,
             fenestrations_right=fenestrations_right,
             reference_eligible=False,

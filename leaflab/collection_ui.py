@@ -385,6 +385,17 @@ def register(
             ui.h1(selected["name"]),
             ui.p(ui.tags.em(selected["species"])),
             ui.p(" · ".join(str(value) for value in attributes if value)),
+            ui.div(
+                ui.p(f"Node position · {selected['node_position'] or 'Unknown'}"),
+                ui.p(f"Stem variegation · {selected['stem_variegation']}"),
+                ui.p(
+                    f"Growth-point variegation · {selected['growth_point_variegation']}"
+                ),
+                ui.output_ui("chop_node_photo"),
+                class_="panel",
+            )
+            if selected["chop_id"]
+            else None,
             route_button(
                 f"Parent · {parent['display_name']}", "plant", value=str(parent["id"])
             )
@@ -433,7 +444,7 @@ def register(
                 ),
                 ui.input_action_button("prop_update", "Save milestones"),
             )
-            if not selected["resulting_plant_id"]
+            if selected["chop_id"] or not selected["resulting_plant_id"]
             else None,
             ui.tags.details(
                 ui.tags.summary("Split an individual from this batch"),

@@ -78,9 +78,8 @@ document.addEventListener("click", (event) => {
   if (button.dataset.collectionForm === "collection_hardened") {
     Shiny.setInputValue("historical_form", crypto.randomUUID(), {priority:"event"});
   }
-  if (button.dataset.collectionForm === "collection_leaf") {
-    document.querySelector("[data-leaf-outline]")?.dispatchEvent(new Event("leaflab-reset-outline"));
-  }
+  document.getElementById(button.dataset.collectionForm)?.querySelector("[data-leaf-outline]")
+    ?.dispatchEvent(new Event("leaflab-reset-outline"));
   showCollectionForm(button.dataset.collectionForm);
 });
 
@@ -97,7 +96,7 @@ function showCollectionForm(id) {
 
 Shiny.addCustomMessageHandler("leaflab.openPlantForm", _message => showCollectionForm("collection_plant"));
 Shiny.addCustomMessageHandler("leaflab.closeLeafForm", _message => {
-  document.querySelector("[data-leaf-outline]")?.dispatchEvent(new Event("leaflab-reset-outline"));
+  document.querySelector("#collection_leaf [data-leaf-outline]")?.dispatchEvent(new Event("leaflab-reset-outline"));
   showCollectionForm(null);
 });
 
@@ -120,9 +119,73 @@ Shiny.addCustomMessageHandler("leaflab.closePlantForm", (_message) => {
 
 
 Shiny.addCustomMessageHandler("leaflab.closeHistoricalForm", (_message) => {
+  document.querySelector("#collection_hardened [data-leaf-outline]")
+    ?.dispatchEvent(new Event("leaflab-reset-outline"));
   const form = document.getElementById("collection_hardened");
   if (form) {
     form.open = false;
     form.hidden = true;
   }
+});
+
+function addChopPiece(form, position) {
+  const list = form.querySelector("[data-chop-pieces]");
+  if (list.children.length >= 30) return;
+  if (position !== "Mid cut" && [...list.children].some(piece => piece.elements.position.value === position)) return;
+  const piece = form.querySelector("template").content.firstElementChild.cloneNode(true);
+  piece.elements.position.value = position;
+  if (position === "Rooted base") {
+    piece.elements.roots.value = "Original roots retained";
+    piece.elements.pot.value = form.dataset.chopBasePot;
+  }
+  const ranks = ["Rooted base", "Mid cut", "Top cut"];
+  const next = [...list.children].find(item => ranks.indexOf(item.elements.position.value) > ranks.indexOf(position));
+  list.insertBefore(piece, next ?? null);
+  labelChopPieces(list);
+}
+
+function labelChopPieces(list) {
+  [...list.children].forEach((piece, index) => {
+    piece.querySelector("[data-chop-piece-title]").textContent = `Piece ${index + 1}`;
+  });
+}
+
+document.addEventListener("toggle", event => {
+  if (!event.target.open) return;
+  const form = event.target.querySelector?.(":scope > [data-chop-form]");
+  if (!form || form.dataset.ready) return;
+  form.dataset.ready = "true";
+  addChopPiece(form, "Rooted base");
+  addChopPiece(form, "Top cut");
+}, true);
+
+document.addEventListener("click", event => {
+  const form = event.target.closest("[data-chop-form]");
+  if (!form) return;
+  const add = event.target.closest("[data-add-chop-piece]");
+  const remove = event.target.closest("[data-remove-chop-piece]");
+  if (add) addChopPiece(form, add.dataset.addChopPiece);
+  if (remove) {
+    remove.closest("fieldset").remove();
+    labelChopPieces(form.querySelector("[data-chop-pieces]"));
+  }
+});
+
+document.addEventListener("submit", event => {
+  const form = event.target.closest("[data-chop-form]");
+  if (!form) return;
+  event.preventDefault();
+  const pieces = [...form.querySelector("[data-chop-pieces]").children].map(piece => {
+    const fields = [...piece.elements].filter(input => input.name && input.name !== "leaves");
+    return {
+      ...Object.fromEntries(fields.map(input => [input.name, input.value])),
+      leaves: [...piece.querySelectorAll('input[name="leaves"]:checked')].map(input => input.value),
+    };
+  });
+  Shiny.setInputValue("save_monstera_chop", {
+    plant: form.dataset.chopPlant,
+    request: form.dataset.chopRequest,
+    cutOn: form.elements.cutOn.value,
+    pieces,
+  }, {priority: "event"});
 });

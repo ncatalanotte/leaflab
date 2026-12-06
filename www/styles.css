@@ -788,3 +788,16 @@ details[open] > summary { margin-bottom: 0.75rem; }
   .plate-cut-off-label,.leaf-cut-off { color: #f4d48b; fill: #f4d48b; }
   .leaf-cut-off { background: #504020; }
 }
+
+.chop-piece {
+  display: grid;
+  gap: .65rem;
+  margin-block: 1rem;
+  padding: .85rem;
+  border: 1px solid var(--border, currentColor);
+  border-radius: .5rem;
+}
+.chop-piece label { display: block; }
+.chop-piece legend { font-size: 1rem; font-weight: 700; }
+.chop-piece [data-remove-chop-piece] { justify-self: start; }
+.chop-comparison { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }

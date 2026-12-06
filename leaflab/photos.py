@@ -51,7 +51,7 @@ class Photos:
             result = rows(
                 conn,
                 """SELECT DISTINCT ON (plant_id) id, plant_id, caption
-                FROM leaflab.photos WHERE owner_id=:owner
+                FROM leaflab.photos WHERE owner_id=:owner AND propagation_id IS NULL
                 ORDER BY plant_id, created_at DESC, id DESC""",
                 owner=owner.id,
             )
@@ -66,10 +66,21 @@ class Photos:
                 FROM leaflab.photos p
                 LEFT JOIN leaflab.leaves l ON l.owner_id=p.owner_id AND l.id=p.leaf_id
                 LEFT JOIN leaflab.measurements m ON m.owner_id=p.owner_id AND m.id=p.measurement_id
-                WHERE p.owner_id=:owner AND p.plant_id=:plant
+                WHERE p.owner_id=:owner AND p.plant_id=:plant AND p.propagation_id IS NULL
                 ORDER BY p.created_at DESC, p.id DESC""",
                 owner=owner.id,
                 plant=plant,
+            )
+
+    def node_photos(self, owner, piece):
+        with transaction(self.engine, owner) as conn:
+            return rows(
+                conn,
+                """SELECT id, caption FROM leaflab.photos
+                WHERE owner_id=:owner AND propagation_id=:piece
+                ORDER BY created_at DESC, id DESC""",
+                owner=owner.id,
+                piece=piece,
             )
 
     def _request(self, client, token, method, path, **kwargs):
@@ -94,6 +105,7 @@ class Photos:
         leaf=None,
         measurement=None,
         captured_at=None,
+        propagation=None,
     ):
         caption = caption.strip()
         if len(caption) > 300:
@@ -116,6 +128,7 @@ class Photos:
                         measurement_id=measurement,
                         caption=caption,
                         captured_at=captured_at,
+                        propagation_id=propagation,
                     )
                     for key, content in zip(keys, images):
                         self._request(

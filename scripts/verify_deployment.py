@@ -9,7 +9,7 @@ from sqlalchemy import text
 from leaflab.auth import Owner
 from leaflab.config import Config
 from leaflab.db import engine_for, transaction
-from leaflab.service import Service
+from leaflab.service import TABLES, Service
 
 
 def main():
@@ -31,11 +31,11 @@ def main():
             conn.execute(text("SELECT count(*) FROM leaflab.plants")).scalar_one() == 0
         )
         secured = conn.execute(
-            text("""SELECT count(*) FROM pg_class c JOIN pg_namespace n
+            text("""SELECT c.relname FROM pg_class c JOIN pg_namespace n
             ON c.relnamespace=n.oid WHERE n.nspname='leaflab' AND c.relrowsecurity
             AND c.relforcerowsecurity""")
-        ).scalar_one()
-        assert secured == 17
+        ).scalars()
+        assert set(secured) == set(TABLES)
     owner = Owner(uuid4())
     with transaction(engine, owner) as conn:
         assert (

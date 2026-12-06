@@ -22,6 +22,7 @@ def restore_export(engine, owner, exported):
         "pots",
         "pot_moves",
         "pot_events",
+        "chops",
         "propagation",
         "propagation_leaves",
     }
@@ -68,7 +69,33 @@ def restore_export(engine, owner, exported):
                         **record,
                     }
                 if table == "photos":
-                    record = {"captured_at": None, **record}
+                    record = {"captured_at": None, "propagation_id": None, **record}
+                if table == "propagation":
+                    record = (
+                        dict.fromkeys(
+                            (
+                                "chop_id",
+                                "stem_order",
+                                "node_position",
+                                "stem_variegation",
+                                "growth_point_variegation",
+                            )
+                        )
+                        | record
+                    )
+                if table == "leaves":
+                    record = (
+                        dict.fromkeys(
+                            (
+                                "blade_shape",
+                                "blade_trace",
+                                "fenestrations_left",
+                                "fenestrations_right",
+                            )
+                        )
+                        | record
+                    )
+                    record.setdefault("cut_off", False)
                 if set(record) != columns or UUID(str(record["owner_id"])) != owner.id:
                     raise ValueError(
                         "Backup fields or owner do not match the restore destination"
@@ -78,7 +105,9 @@ def restore_export(engine, owner, exported):
                     table,
                     **{
                         field: json_data(value)
-                        if field in {"snapshot", "diagnostics", "attributes"}
+                        if field
+                        in {"snapshot", "diagnostics", "attributes", "blade_trace"}
+                        and value is not None
                         else value
                         for field, value in record.items()
                     },

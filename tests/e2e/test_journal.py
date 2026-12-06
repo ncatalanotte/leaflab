@@ -128,6 +128,7 @@ def test_mobile_journal(page):
         page.get_by_role("heading", name="Projected final blade length")
     ).to_be_visible()
     page.get_by_role("button", name=nickname, exact=True).click()
+    expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="Hardened leaf", exact=True).click()
     page.locator("#historical_length").fill("30.48")
@@ -512,6 +513,23 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     ).to_be_visible()
 
 
+def upload_synthetic_trace(page, form):
+    # Use a local PNG and the manual mask tools so the test runs without a model download.
+    with page.expect_file_chooser() as picker:
+        form.get_by_role("button", name="Choose leaf photo").click()
+    image = page.evaluate("""() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 120;
+        return Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
+    }""")
+    picker.value.set_files(
+        {"name": "leaf.png", "mimeType": "image/png", "buffer": bytes(image)}
+    )
+    canvas = form.locator("[data-leaf-outline] canvas")
+    expect(canvas).to_be_visible()
+    return canvas
+
+
 def test_paint_variegated_monstera_trace(page):
     url = os.environ.get("LEAFLAB_TEST_APP_URL")
     if not url:
@@ -532,21 +550,10 @@ def test_paint_variegated_monstera_trace(page):
     page.locator("#collection_add summary").click()
     page.get_by_role("button", name="New leaf", exact=True).click()
     page.locator("#new_leaf_outline").select_option("photo")
-    # Use a local PNG and the manual mask tools so the test runs without a model download.
-    with page.expect_file_chooser() as picker:
-        page.get_by_role("button", name="Choose leaf photo").click()
-    image = page.evaluate("""() => {
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 120;
-        return Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
-    }""")
-    picker.value.set_files(
-        {"name": "leaf.png", "mimeType": "image/png", "buffer": bytes(image)}
-    )
-    canvas = page.locator("[data-leaf-outline] canvas")
-    expect(canvas).to_be_visible()
-    mode = page.get_by_label("Trace tool")
-    size = page.get_by_label("Brush size")
+    new_form = page.locator("#collection_leaf")
+    canvas = upload_synthetic_trace(page, new_form)
+    mode = new_form.get_by_label("Trace tool")
+    size = new_form.get_by_label("Brush size")
     size.fill("32")
     mode.select_option("paint")
     canvas.click(position={"x": 60, "y": 60})
@@ -558,7 +565,7 @@ def test_paint_variegated_monstera_trace(page):
         mode.select_option(tool)
         canvas.click(position={"x": 60, "y": y})
     page.get_by_role("button", name="Confirm outline").click()
-    expect(page.locator("[data-fenestration-hint]")).to_contain_text(
+    expect(new_form.locator("[data-fenestration-hint]")).to_contain_text(
         "1 left and 2 right"
     )
     page.get_by_role("button", name="Use suggested counts").click()
@@ -566,7 +573,7 @@ def test_paint_variegated_monstera_trace(page):
     expect(page.locator("#new_fenestrations_right")).to_have_value("2")
     page.locator("#new_fenestrations_left").fill("0")
     size.fill("10")
-    brushes = page.get_by_label("Variegation brush")
+    brushes = new_form.get_by_label("Variegation brush")
     expect(brushes).to_be_visible()
     canvas.click(position={"x": 60, "y": 47})
     brushes.select_option("speckled")
@@ -594,3 +601,45 @@ def test_paint_variegated_monstera_trace(page):
     expect(
         page.get_by_text("Fenestration counts · Left 0 · Right —", exact=True)
     ).to_be_visible()
+
+    page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+    page.locator("summary[data-species-key='monstera deliciosa']").click()
+    page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
+    expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Hardened leaf", exact=True).click()
+    form = page.locator("#collection_hardened")
+    form.locator("#historical_leaf_outline").select_option("photo")
+    canvas = upload_synthetic_trace(page, form)
+    form.get_by_label("Trace tool").select_option("paint")
+    form.get_by_label("Brush size").fill("30")
+    canvas.click(position={"x": 60, "y": 60})
+    for tool, y in (("attachment", 32), ("tip", 88)):
+        form.get_by_label("Trace tool").select_option(tool)
+        canvas.click(position={"x": 60, "y": y})
+    form.get_by_role("button", name="Confirm outline").click()
+    form.get_by_role("button", name="Confirm variegation").click()
+    form.get_by_label("Final blade length").fill("8")
+    form.get_by_label("Final blade width").fill("5")
+    form.get_by_role("button", name="Save hardened leaf").click()
+    expect(page.locator("#notice")).to_have_text("Hardened leaf saved.")
+
+    page.get_by_text("Log a Monstera cut", exact=True).click()
+    chop = page.locator("[data-chop-form]")
+    pieces = chop.locator(".chop-piece")
+    expect(pieces).to_have_count(2)
+    chop.get_by_role("button", name="Add mid cut").click()
+    expect(pieces).to_have_count(3)
+    pieces.nth(1).get_by_label("Label (optional)").fill("Test mid cut")
+    pieces.nth(1).get_by_label("Node position (optional)").fill("Third node below tip")
+    pieces.nth(1).get_by_label("Stem variegation").select_option("Sectoral")
+    pieces.nth(2).get_by_label("Air-layered").select_option("yes")
+    pieces.nth(2).get_by_text("Leaves this piece carried", exact=True).click()
+    pieces.nth(2).get_by_role("checkbox", name="Leaf 2").check()
+    chop.get_by_role("button", name="Save chop").click()
+    expect(page.locator("#notice")).to_contain_text("Chop saved.")
+    history = page.locator(".chop-comparison")
+    expect(history.get_by_role("heading", name="Test mid cut")).to_be_visible()
+    expect(history.get_by_role("heading", name="Inherited leaves")).to_be_visible()
+    history.get_by_role("button", name="Open cutting record").nth(1).click()
+    expect(page.get_by_text("Stem variegation · Sectoral")).to_be_visible()

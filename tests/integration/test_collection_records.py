@@ -4,11 +4,13 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from leaflab.auth import Owner
 from leaflab.collection_records import CollectionRecords, label_code, species_name
 from leaflab.db import engine_for
 from leaflab.domain import DomainError
+from leaflab.photos import Photos
 from leaflab.service import Service
 
 pytestmark = pytest.mark.integration
@@ -128,3 +130,63 @@ def test_backfilled_pot_is_initial_placement_and_keeps_generated_identifier():
     records.move(owner, first["id"], selection="", on=date(2026, 1, 3))
     assert records.index(owner)["occupancy"][first["id"]] is None
     assert records.index(owner)["occupancy"][other["id"]] == pot
+
+
+def test_monstera_chop_groups_pieces_and_retains_mother_journal(tmp_path, monkeypatch):
+    url = os.environ.get("LEAFLAB_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set the isolated runtime PostgreSQL URL")
+    owner, outsider = Owner(uuid4()), Owner(uuid4())
+    service = Service(engine_for(url))
+    records = CollectionRecords(service)
+    on = date(2026, 1, 1)
+    mother = service.create_plant(owner, species="M. deliciosa")
+    inherited = service.log_hardened_leaf(owner, mother["id"], length="6")
+    observed = dict(stem="Sectoral", growth="Unknown")
+    pieces = [
+        dict(observed, position="Rooted base"),
+        dict(observed, position="Mid cut"),
+        dict(
+            observed, position="Top cut", airLayer="yes", leaves=[str(inherited["id"])]
+        ),
+    ]
+    request = uuid4()
+    assert records.create_chop(owner, mother["id"], on, pieces, request) == request
+    assert records.create_chop(owner, mother["id"], on, pieces, request) == request
+    data = records.index(owner)
+    assert data["chops"][0]["base_leaf_number"] == 1
+    entries = sorted(data["propagation"], key=lambda row: row["stem_order"])
+    assert [row["position"] for row in entries] == ["Rooted base", "Mid cut", "Top cut"]
+    assert entries[2]["air_layered"]
+    assert data["propagation_leaves"][0]["leaf_id"] == inherited["id"]
+    assert not records.index(outsider)["chops"]
+    photo = tmp_path / "node.png"
+    Image.new("RGB", (24, 24), "green").save(photo)
+    photos = Photos(service.engine, "", "")
+    uploads = []
+    monkeypatch.setattr(
+        photos,
+        "_request",
+        lambda _client, _token, method, path, **_: uploads.append((method, path)),
+    )
+    photo_id = photos.add(
+        owner, "test", mother["id"], photo, propagation=entries[2]["id"]
+    )
+    assert len(uploads) == 2
+    assert photos.node_photos(owner, entries[2]["id"])[0]["id"] == photo_id
+    assert photos.node_photos(outsider, entries[2]["id"]) == []
+    assert photos.latest(owner) == {}
+    with pytest.raises(DomainError, match="keeps its original"):
+        records.promote(owner, entries[0]["id"], "", "Unknown", on)
+    child_id = records.promote(owner, entries[2]["id"], "", "Unknown", on)
+    assert not service.leaves(owner, child_id)
+    assert service.leaves(owner, mother["id"])[0]["id"] == inherited["id"]
+    with pytest.raises(DomainError, match="Assign each inherited leaf"):
+        records.create_chop(
+            owner,
+            mother["id"],
+            on,
+            [dict(piece, leaves=[str(inherited["id"])]) for piece in pieces],
+            uuid4(),
+        )
+    assert len(records.index(owner)["chops"]) == 1

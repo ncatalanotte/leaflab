@@ -32,6 +32,12 @@ STAGES = [
 POSITIONS = ["Rooted base", "Mid cut", "Top cut", "Unknown"]
 ROOTS = ["Unknown", "Original roots retained", "New roots present", "None seen"]
 
+NODE_VARIEGATION = ["Unknown", "None visible", "Speckled", "Sectoral", "Mixed"]
+
+
+def is_monstera(species):
+    return bool(re.match(r"^(monstera\b|m\.\s*\w)", species.strip(), re.IGNORECASE))
+
 
 def species_name(value):
     name = " ".join(str(value or "").split())
@@ -60,6 +66,13 @@ def required(value, label):
     if not value or len(value) > 180:
         raise DomainError(f"Enter {label} using 1–180 characters.")
     return value
+
+
+def optional_piece_text(value, limit):
+    value = str(value or "").strip()
+    if len(value) > limit:
+        raise DomainError(f"Keep cutting details within {limit} characters.")
+    return value or None
 
 
 def optional_date(value):
@@ -149,6 +162,7 @@ class CollectionRecords:
                 "pots",
                 "pot_moves",
                 "pot_events",
+                "chops",
                 "propagation",
                 "propagation_leaves",
             ):
@@ -278,6 +292,144 @@ class CollectionRecords:
                 code=code,
             )
         return (prefix, row) if row else None
+
+    def create_chop(self, owner, parent, cut_on, pieces, request_id):
+        if not isinstance(pieces, (list, tuple)) or not 1 <= len(pieces) <= 30:
+            raise DomainError("Record between 1 and 30 stem pieces.")
+        try:
+            request_id = UUID(str(request_id))
+        except ValueError as exc:
+            raise DomainError("Reopen the chop form and try again.") from exc
+        positions = ["Rooted base", "Mid cut", "Top cut"]
+        if any(
+            not isinstance(piece, dict) or piece.get("position") not in positions
+            for piece in pieces
+        ):
+            raise DomainError("Choose a valid position for each stem piece.")
+        ranks = [positions.index(piece["position"]) for piece in pieces]
+        if (
+            ranks != sorted(ranks)
+            or ranks.count(0) > 1
+            or ranks.count(2) > 1
+            or all(rank == 0 for rank in ranks)
+        ):
+            raise DomainError(
+                "List pieces from base to tip, with at least one mid or top cut."
+            )
+        with transaction(self.engine, owner) as conn:
+            source = owned(conn, owner, "plants", parent, lock=True)
+            if source["archived"] or not is_monstera(source["species"]):
+                raise DomainError("Choose an active Monstera to record a chop.")
+            existing = one(
+                conn,
+                "SELECT parent_plant_id FROM leaflab.chops WHERE owner_id=:o AND id=:id",
+                o=owner.id,
+                id=request_id,
+            )
+            if existing:
+                if existing["parent_plant_id"] != source["id"]:
+                    raise DomainError(
+                        "Reopen the chop form for this plant and try again."
+                    )
+                return request_id
+            leaves = self.service._records(
+                conn, owner, "leaves", "AND plant_id=:p", p=source["id"]
+            )
+            leaves_by_id = {str(leaf["id"]): leaf["id"] for leaf in leaves}
+            insert(
+                conn,
+                "chops",
+                id=request_id,
+                owner_id=owner.id,
+                parent_plant_id=source["id"],
+                cut_on=cut_on,
+                base_leaf_number=max((leaf["number"] for leaf in leaves), default=0),
+            )
+            allocated = set()
+            for index, piece in enumerate(pieces):
+                position = piece["position"]
+                inherited = piece.get("leaves", [])
+                if not isinstance(inherited, (list, tuple)) or any(
+                    not isinstance(key, str)
+                    or key not in leaves_by_id
+                    or key in allocated
+                    for key in inherited
+                ):
+                    raise DomainError(
+                        "Assign each inherited leaf to one piece from this plant."
+                    )
+                allocated.update(inherited)
+                self._save_chop_piece(
+                    conn,
+                    owner,
+                    source,
+                    request_id,
+                    cut_on,
+                    index,
+                    position,
+                    piece,
+                    [leaves_by_id[key] for key in dict.fromkeys(inherited)],
+                )
+        return request_id
+
+    def _save_chop_piece(
+        self, conn, owner, source, chop, cut_on, index, position, piece, inherited
+    ):
+        root_state = piece.get("roots") or (
+            "Original roots retained" if position == "Rooted base" else "Unknown"
+        )
+        air_layer = piece.get("airLayer", "")
+        stem = piece.get("stem")
+        growth = piece.get("growth")
+        if (
+            root_state not in ROOTS
+            or air_layer not in ("", "yes", "no")
+            or stem not in NODE_VARIEGATION
+            or growth not in NODE_VARIEGATION
+        ):
+            raise DomainError("Choose valid root and variegation observations.")
+        pot = owned(conn, owner, "pots", piece["pot"]) if piece.get("pot") else None
+        rooted = root_state in ("Original roots retained", "New roots present")
+        row = insert(
+            conn,
+            "propagation",
+            owner_id=owner.id,
+            parent_plant_id=source["id"],
+            species=source["species"],
+            common_name=source["common_name"],
+            method="Cutting",
+            name=required(
+                piece.get("name")
+                or (
+                    f"Mid cut · piece {index + 1}"
+                    if position == "Mid cut"
+                    else position
+                ),
+                "a cutting label",
+            ),
+            position=position,
+            quantity=1,
+            pot_id=pot["id"] if pot else None,
+            root_state=root_state,
+            air_layered={"yes": True, "no": False}.get(air_layer),
+            started_on=cut_on,
+            separated_on=cut_on if position != "Rooted base" else None,
+            stage="Rooted" if rooted else "Waiting",
+            chop_id=chop,
+            stem_order=index,
+            node_position=optional_piece_text(piece.get("node"), 180),
+            stem_variegation=stem,
+            growth_point_variegation=growth,
+            notes=optional_piece_text(piece.get("notes"), 1500),
+        )
+        for leaf in inherited:
+            insert(
+                conn,
+                "propagation_leaves",
+                owner_id=owner.id,
+                propagation_id=row["id"],
+                leaf_id=leaf,
+            )
 
     def create_propagation(
         self,

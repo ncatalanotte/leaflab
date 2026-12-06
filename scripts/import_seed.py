@@ -30,6 +30,7 @@ UUID_FIELDS = {
     "resulting_plant_id",
     "batch_id",
     "propagation_id",
+    "chop_id",
 }
 
 
@@ -53,7 +54,8 @@ def convert(owner, table, record, columns):
         key: uuid5(owner.id, value)
         if key in UUID_FIELDS and value is not None
         else json_data(value)
-        if key in {"attributes", "snapshot", "diagnostics"}
+        if key in {"attributes", "snapshot", "diagnostics", "blade_trace"}
+        and value is not None
         else value
         for key, value in record.items()
     }

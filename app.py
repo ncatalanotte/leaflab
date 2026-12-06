@@ -16,9 +16,11 @@ from starlette.responses import Response
 from leaflab.auth import AuthError, Identity
 from leaflab.beta import CONSENT_TEXT, CONSENT_VERSION, Beta
 from leaflab.blade_profiles import BLADE_PROFILES, BLADE_SHAPE_CHOICES
+from leaflab.chop_ui import chop_form
 from leaflab.collection_records import (
     VARIEGATION,
     CollectionRecords,
+    is_monstera,
     label_code,
     size_text,
     species_name,
@@ -181,10 +183,10 @@ def fenestration_fields(prefix, leaf=None):
     )
 
 
-def new_leaf_outline_picker():
+def leaf_outline_picker(prefix):
     return ui.TagList(
         ui.input_select(
-            "new_leaf_outline",
+            f"{prefix}_leaf_outline",
             "Leaf outline",
             {
                 "inherit": "Use the plant's outline",
@@ -193,7 +195,7 @@ def new_leaf_outline_picker():
             },
         ),
         ui.panel_conditional(
-            "input.new_leaf_outline === 'photo'",
+            f"input.{prefix}_leaf_outline === 'photo'",
             ui.tags.div(
                 ui.tags.button(
                     "Choose leaf photo",
@@ -205,7 +207,7 @@ def new_leaf_outline_picker():
                 ui.p(
                     "The photo stays in your browser. Add points first, then paint or erase any remaining errors. Mark the blade attachment and tip before confirming."
                 ),
-                ui.tags.label("Trace tool", for_="leaf-outline-tool"),
+                ui.tags.label("Trace tool", for_=f"{prefix}-outline-tool"),
                 ui.tags.select(
                     *(
                         ui.tags.option(label, value=value)
@@ -218,24 +220,26 @@ def new_leaf_outline_picker():
                             ("tip", "Mark tip"),
                         )
                     ),
-                    id="leaf-outline-tool",
+                    id=f"{prefix}-outline-tool",
                     class_="form-select",
                 ),
                 ui.tags.div(
-                    ui.tags.label("Variegation brush", for_="leaf-variegation-tool"),
+                    ui.tags.label(
+                        "Variegation brush", for_=f"{prefix}-variegation-tool"
+                    ),
                     ui.tags.select(
                         ui.tags.option("Solid", value="solid"),
                         ui.tags.option("Speckled", value="speckled"),
                         ui.tags.option("Erase", value="erase"),
-                        id="leaf-variegation-tool",
+                        id=f"{prefix}-variegation-tool",
                         class_="form-select",
                     ),
                     hidden=True,
                     data_variegation_tools="",
                 ),
-                ui.tags.label("Brush size", for_="leaf-outline-brush"),
+                ui.tags.label("Brush size", for_=f"{prefix}-outline-brush"),
                 ui.tags.input(
-                    id="leaf-outline-brush", type="range", min=2, max=42, value=10
+                    id=f"{prefix}-outline-brush", type="range", min=2, max=42, value=10
                 ),
                 ui.tags.canvas(hidden=True, aria_label="Leaf photo and trace preview"),
                 ui.tags.p(role="status"),
@@ -267,7 +271,7 @@ def new_leaf_outline_picker():
                     data_fenestration_suggestion="",
                     hidden=True,
                 ),
-                data_leaf_outline="",
+                data_leaf_outline=prefix,
                 class_="leaf-outline-editor",
             ),
         ),
@@ -389,9 +393,7 @@ def server(input, output, session):
             if signed_in()
             else None
         )
-        if not plant or not plant["species"].strip().casefold().startswith(
-            ("monstera ", "m. ", "m.deliciosa")
-        ):
+        if not plant or not is_monstera(plant["species"]):
             return None
         return {
             "White variegation": "#f4efd7",
@@ -935,7 +937,7 @@ def server(input, output, session):
                         ui.input_select(
                             "initial_unit", "Emergence measurement unit", ["in", "cm"]
                         ),
-                        new_leaf_outline_picker(),
+                        leaf_outline_picker("new"),
                         ui.tags.details(
                             ui.tags.summary("Fenestration counts"),
                             fenestration_fields("new"),
@@ -953,9 +955,11 @@ def server(input, output, session):
                     ),
                     ui.tags.details(
                         ui.tags.summary("Log a hardened leaf"),
+                        leaf_outline_picker("historical"),
                         ui.tags.details(
                             ui.tags.summary("Fenestration counts"),
                             fenestration_fields("historical"),
+                            id="historical_fenestration_fields",
                         ),
                         ui.input_checkbox("historical_removed", "Leaf was removed"),
                         ui.panel_conditional(
@@ -1249,6 +1253,53 @@ def server(input, output, session):
             rel="noopener noreferrer",
         )
 
+    @render.ui
+    def chop_node_photo():
+        if not signed_in() or not config.auth_url:
+            return None
+        piece = record_for(collection_index()["propagation"], prop_choice())
+        if not piece or not piece["chop_id"]:
+            return None
+        saved = photos.node_photos(identity.owner(), piece["id"])
+        return ui.tags.details(
+            ui.tags.summary("Node photos"),
+            ui.div(
+                *(photo_image(photo, "Cutting node") for photo in saved),
+                class_="photo-gallery",
+            ),
+            ui.input_file(
+                "chop_node_file",
+                "Add a node photo",
+                accept=["image/jpeg", "image/png", "image/webp"],
+                multiple=False,
+            ),
+            ui.input_action_button("save_chop_node_photo", "Upload node photo"),
+        )
+
+    @reactive.effect
+    @reactive.event(input.save_chop_node_photo)
+    def save_chop_node_photo():
+        def operation(owner):
+            piece = record_for(collection_index()["propagation"], prop_choice())
+            files = input.chop_node_file()
+            if not piece or not piece["chop_id"] or not files:
+                raise DomainError("Choose a node photo for this cutting.")
+            if not identity.tokens:
+                raise AuthError("Sign in to continue")
+            path = files[0]["datapath"]
+            if path == last_uploaded_file.get():
+                raise DomainError("Choose another file to upload a new photo.")
+            photos.add(
+                owner,
+                identity.tokens["access_token"],
+                piece["parent_plant_id"],
+                path,
+                propagation=piece["id"],
+            )
+            last_uploaded_file.set(path)
+
+        action(operation, "Node photo uploaded.")
+
     @reactive.effect
     def sync_photo_plants():
         if not signed_in() or not config.auth_url:
@@ -1358,6 +1409,167 @@ def server(input, output, session):
     def owned_leaves():
         revision.get()
         return all_leaves(service.engine, identity.owner())
+
+    @reactive.effect
+    @reactive.event(input.save_monstera_chop)
+    def save_monstera_chop():
+        def operation(owner):
+            payload = input.save_monstera_chop()
+            if (
+                not isinstance(payload, dict)
+                or payload.get("plant") != selected_plant()
+            ):
+                raise DomainError("Open the mother plant before saving a chop.")
+            cut_on = journal_date(str(payload.get("cutOn") or ""))
+            if cut_on is None:
+                raise DomainError("Enter the cut date.")
+            collection_records.create_chop(
+                owner,
+                selected_plant(),
+                cut_on.astimezone(ZoneInfo(zone())).date(),
+                payload.get("pieces"),
+                payload.get("request"),
+            )
+
+        action(operation, "Chop saved. Open each piece for its label and milestones.")
+
+    def chop_history(plant, data):
+        events = [
+            event for event in data["chops"] if event["parent_plant_id"] == plant["id"]
+        ]
+        if not events:
+            return None
+        all_leaves = owned_leaves()
+        readings = {item["id"]: item for item in blade_readings()}
+        leaves_by_id = {item["id"]: item for item in all_leaves}
+        inherited = {}
+        for link in data["propagation_leaves"]:
+            if leaf := leaves_by_id.get(link["leaf_id"]):
+                inherited.setdefault(link["propagation_id"], []).append(leaf)
+
+        def outcome(leaf):
+            current = readings.get(leaf["id"], {})
+            length, width = (
+                leaf["final"] or current.get("last_length"),
+                leaf["width"] or current.get("last_width"),
+            )
+            trace = leaf["blade_trace"] or {}
+            variegation = trace.get("variegation")
+            styles = [
+                style.title()
+                for style in ("solid", "speckled")
+                if variegation and style in variegation
+            ]
+            left, right = (
+                leaf[k] if leaf[k] is not None else "—"
+                for k in ("fenestrations_left", "fenestrations_right")
+            )
+            return ui.tags.li(
+                route_button(
+                    f"Leaf {leaf['number']}", "illustrated_leaf", value=str(leaf["id"])
+                ),
+                ui.div(
+                    f"{fmt(length, ' in')} × {fmt(width, ' in')} · "
+                    f"Fenestrations L {left} / R {right}",
+                ),
+                ui.div("Painted variegation · " + " and ".join(styles))
+                if styles
+                else None,
+            )
+
+        def piece_card(piece, event, next_cut):
+            base = piece["position"] == "Rooted base"
+            specimen = plant["id"] if base else piece["resulting_plant_id"]
+
+            def after_cut(leaf, cut):
+                if leaf["emergence"]:
+                    day = leaf["emergence"].astimezone(ZoneInfo(zone())).date()
+                    if day != cut["cut_on"]:
+                        return day > cut["cut_on"]
+                return leaf["number"] > cut["base_leaf_number"]
+
+            new = [
+                leaf
+                for leaf in all_leaves
+                if specimen
+                and leaf["plant_id"] == specimen
+                and (
+                    not base
+                    or (
+                        after_cut(leaf, event)
+                        and (not next_cut or not after_cut(leaf, next_cut))
+                    )
+                )
+            ]
+            original = sorted(
+                inherited.get(piece["id"], []), key=lambda leaf: leaf["number"]
+            )
+            new.sort(key=lambda leaf: leaf["number"])
+            return ui.tags.article(
+                ui.h3(piece["name"]),
+                ui.p(f"{piece['position']} · {piece['stage']}"),
+                route_button(
+                    "Open cutting record", "propagation", value=str(piece["id"])
+                ),
+                route_button("Open plant journal", "plant", value=str(specimen))
+                if specimen and not base
+                else None,
+                ui.h4("Inherited leaves") if original else None,
+                ui.tags.ul(
+                    *(
+                        ui.tags.li(
+                            route_button(
+                                f"Leaf {leaf['number']}",
+                                "illustrated_leaf",
+                                value=str(leaf["id"]),
+                            )
+                        )
+                        for leaf in original
+                    )
+                )
+                if original
+                else None,
+                ui.h4("First new leaves"),
+                ui.tags.ol(*(outcome(leaf) for leaf in new[:3]))
+                if new
+                else ui.p(
+                    "No new leaves recorded."
+                    if specimen
+                    else "Start its plant journal to record new leaves."
+                ),
+                class_="panel",
+            )
+
+        events.sort(
+            key=lambda event: (event["cut_on"], event["created_at"]), reverse=True
+        )
+        return ui.tags.section(
+            ui.h2("Monstera chop history"),
+            *(
+                ui.tags.details(
+                    ui.tags.summary(f"Cut on {event['cut_on']:%b %d, %Y}"),
+                    ui.div(
+                        *(
+                            piece_card(
+                                piece, event, events[index - 1] if index else None
+                            )
+                            for piece in sorted(
+                                (
+                                    piece
+                                    for piece in data["propagation"]
+                                    if piece["chop_id"] == event["id"]
+                                ),
+                                key=lambda piece: piece["stem_order"],
+                            )
+                        ),
+                        class_="chop-comparison",
+                    ),
+                    open=index == 0,
+                    class_="panel",
+                )
+                for index, event in enumerate(events)
+            ),
+        )
 
     @reactive.calc
     def blade_readings():
@@ -2103,6 +2315,12 @@ def server(input, output, session):
                         for row in related
                     )
                 ),
+                chop_form(
+                    plant, leaves(), data["pots"], today(), pot["id"] if pot else None
+                )
+                if is_monstera(plant["species"]) and not plant["archived"]
+                else None,
+                chop_history(plant, data),
                 ui.tags.section(
                     ui.h2("Active leaves"),
                     ui.div(*active, class_="leaf-records")
@@ -2309,6 +2527,21 @@ def server(input, output, session):
 
         action(operation, "Plant archive status updated")
 
+    def reviewed_leaf_outline(prefix):
+        outline = input[f"{prefix}_leaf_outline"]()
+        if outline not in {"inherit", "photo", *BLADE_SHAPE_CHOICES}:
+            raise DomainError("Choose a leaf outline.")
+        trace_id = f"{prefix}_confirmed_leaf_trace"
+        payload = input[trace_id]() if trace_id in input else None
+        trace = (
+            reviewed_trace(payload, variegation_color=variegation_color())
+            if outline == "photo"
+            else None
+        )
+        return None if outline == "inherit" else outline, json_data(
+            trace
+        ) if trace else None
+
     @reactive.effect
     @reactive.event(input.start_leaf)
     async def add_leaf():
@@ -2344,19 +2577,7 @@ def server(input, output, session):
                     "approximate" if emergence else "exact",
                     "expanding",
                 )
-            outline = input.new_leaf_outline()
-            if outline not in {"inherit", "photo", *BLADE_SHAPE_CHOICES}:
-                raise DomainError("Choose a leaf outline.")
-            trace = (
-                reviewed_trace(
-                    input.confirmed_leaf_trace()
-                    if "confirmed_leaf_trace" in input
-                    else None,
-                    variegation_color=variegation_color(),
-                )
-                if outline == "photo"
-                else None
-            )
+            outline, trace = reviewed_leaf_outline("new")
             row = service.start_leaf(
                 owner,
                 selected_plant(),
@@ -2367,8 +2588,8 @@ def server(input, output, session):
                 initial_unit=input.initial_unit(),
                 precision=precision,
                 status=status,
-                blade_shape=outline if outline != "inherit" else None,
-                blade_trace=json_data(trace) if trace is not None else None,
+                blade_shape=outline,
+                blade_trace=trace,
                 fenestrations_left=input.new_fenestrations_left(),
                 fenestrations_right=input.new_fenestrations_right(),
                 notes=input.leaf_notes(),
@@ -2402,8 +2623,11 @@ def server(input, output, session):
         def operation(owner):
             target_plant = selected_plant()
             removed = input.historical_removed()
+            outline, trace = reviewed_leaf_outline("historical")
             values = dict(
                 cut_off=removed,
+                blade_shape=outline,
+                blade_trace=trace,
                 length=None if removed else input.historical_length(),
                 width=None if removed else input.historical_width(),
                 unit=input.historical_unit(),
@@ -2432,6 +2656,7 @@ def server(input, output, session):
         )
         if action(operation, notice):
             ui.update_checkbox("historical_removed", value=False)
+            ui.update_select("historical_leaf_outline", selected="inherit")
             for name in (
                 "length",
                 "width",

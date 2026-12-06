@@ -441,6 +441,13 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
             "heading", name="Test shared pot", exact=True
         )
     ).to_be_visible()
+    pot_page = page.locator("#pots_page")
+    expect(pot_page.get_by_role("button", name=name, exact=True)).to_be_visible()
+    pot_page.get_by_text("Print / Reprint label", exact=True).click()
+    pot_label = pot_page.locator(".print-label")
+    expect(pot_label.locator(".label-scientific")).to_have_text("Test shared pot")
+    expect(pot_label.locator(".label-common, .label-line")).to_have_count(0)
+    expect(pot_label.locator(".label-code")).to_contain_text("POT-")
     page.get_by_role("button", name="Add plant to this pot", exact=True).click()
     expect(
         page.get_by_label("Pot", exact=True).locator("option:checked")

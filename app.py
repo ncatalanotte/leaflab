@@ -1589,8 +1589,6 @@ def server(input, output, session):
                 else ui.p("No pots recorded. Add a pot when setting up a plant."),
             )
         occupants = [row for row in plants() if occupancy.get(row["id"]) == pot["id"]]
-        names = " · ".join(row["display_name"] for row in occupants)
-        taxa = list(dict.fromkeys(species_name(row["species"]) for row in occupants))
         events = [row for row in data["pot_events"] if row["pot_id"] == pot["id"]]
         return ui.TagList(
             ui.div(
@@ -1599,20 +1597,7 @@ def server(input, output, session):
                 class_="page-heading",
             ),
             ui.p(size_text(pot), " · ", pot["medium"] or "Substrate unrecorded"),
-            label_preview(
-                "POT",
-                pot,
-                " / ".join(taxa) or pot["name"],
-                None,
-                [
-                    pot["name"],
-                    size_text(pot),
-                    names,
-                    f"Set up {pot['started_on']:%b %d, %Y}"
-                    if pot["started_on"]
-                    else None,
-                ],
-            ),
+            label_preview("POT", pot, pot["name"], None, []),
             ui.tags.details(
                 ui.tags.summary("Edit pot size"),
                 ui.input_text("edited_pot_diameter", "Diameter"),

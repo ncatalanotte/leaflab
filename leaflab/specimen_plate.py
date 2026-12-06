@@ -35,6 +35,8 @@ def blade_rows(leaves, active):
             )
         elif leaf.get("cut_off"):
             result.append((leaf["number"], None, None, "Cut off"))
+        elif leaf.get("blade_trace"):
+            result.append((leaf["number"], None, None, "Photo outline"))
     return result
 
 
@@ -94,24 +96,32 @@ def plate(
         else BLADE_PROFILES.get(shapes[leaf["number"]])
         for leaf in leaves
     }
-    base = 53 + max(
-        (
-            profiles[n].lobe_height * length * 156 / longest
-            for n, length, _, _ in rows
-            if length and profiles[n]
-        ),
-        default=0,
-    )
     placeholder_height = 84
     blade_height = 156 if longest else placeholder_height
     scale = blade_height / longest if longest else None
+    spans = {
+        n: length * scale
+        if length is not None
+        else placeholder_height
+        if status == "Photo outline"
+        else None
+        for n, length, _, status in rows
+    }
+    base = 53 + max(
+        (
+            profiles[n].lobe_height * span
+            for n, span in spans.items()
+            if span and profiles[n]
+        ),
+        default=0,
+    )
     x = 27
     graphic = []
     legends = []
     targets = []
     for number, length, width, status in rows:
         profile = profiles[number]
-        span = length * scale if length is not None else None
+        span = spans[number]
         breadth = (
             width * scale
             if width
@@ -215,7 +225,9 @@ def plate(
                         "text-anchor": "middle",
                         "class": "plate-measurement",
                     },
-                    f"{length:.2f} in"
+                    "Unscaled"
+                    if length is None
+                    else f"{length:.2f} in"
                     + (" rem." if status.endswith("remaining blade") else ""),
                 ),
                 ui.Tag(
@@ -233,7 +245,7 @@ def plate(
                         else "plate-final",
                         "data-length-in": length,
                         "data-width-in": width,
-                        "data-blade-span": span,
+                        "data-blade-span": span if length is not None else None,
                     },
                 ),
                 ui.Tag(
@@ -297,9 +309,9 @@ def plate(
             blade_height,
             max(
                 (
-                    (1 + profiles[n].tip_overhang) * length * scale
-                    for n, length, _, _ in rows
-                    if length and profiles[n]
+                    (1 + profiles[n].tip_overhang) * span
+                    for n, span in spans.items()
+                    if span and profiles[n]
                 ),
                 default=0,
             ),
@@ -348,7 +360,7 @@ def plate(
             )
         y += 38 + ((len(labels) + columns - 1) // columns) * 14
     summary = "; ".join(
-        f"Leaf {n}, cut off, no length recorded"
+        f"Leaf {n}, {status.lower()}, no length recorded"
         if length is None
         else f"Leaf {n}, {length:.2f} inches, {status.lower()}"
         + (", cut off" if n in cut_off_leaves else "")
@@ -362,10 +374,8 @@ def plate(
             "width": width,
             "height": height,
             "role": "group" if interactive else "img",
-            "aria-label": f"{name}, measured blade lengths. {summary}. "
-            + ". ".join(band_summaries)
-            if band_summaries
-            else f"{name}, measured blade lengths. {summary}",
+            "aria-label": f"{name}, {'measured blade lengths' if longest else 'leaf outlines'}. {summary}"
+            + (". " + ". ".join(band_summaries) if band_summaries else ""),
         },
         *graphic,
         *targets,
@@ -388,8 +398,11 @@ def plate(
                 for n, length, width, _ in rows
             )
             else "",
+            " Photo outlines marked Unscaled are shown at preview size until a length is recorded."
+            if any(status == "Photo outline" for _, _, _, status in rows)
+            else "",
             " Blank yellow boxes mark cut-off leaves without recorded lengths."
-            if any(length is None for _, length, _, _ in rows)
+            if any(status == "Cut off" for _, _, _, status in rows)
             else "",
             " Forecast bands are model estimates conditional on no further damage. The forecast strip uses its own scale and ends at the 99th percentile."
             if band_summaries

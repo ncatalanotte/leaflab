@@ -43,3 +43,30 @@ def test_reviewed_trace_preserves_holes_and_scales_as_a_leaf_override():
 def test_trace_requires_valid_reviewed_geometry(payload):
     with pytest.raises(DomainError, match="Review the trace"):
         reviewed_trace(payload)
+
+
+def test_photo_outline_is_visible_before_the_first_measurement():
+    trace = {
+        "path": "M 0 0 L 1 0 L .5 1 Z",
+        "width_ratio": 0.5,
+        "attachment_x": 0.5,
+        "tip_x": 0.5,
+        "lobe_height": 0,
+    }
+    leaf = dict(
+        id=1,
+        number=1,
+        status="expanding",
+        final=None,
+        width=None,
+        final_quality=None,
+        blade_shape="photo",
+        blade_trace=trace,
+    )
+    result = str(plate([leaf], [], "Demo", interactive=True))
+    assert 'data-blade-shape="photo"' in result
+    assert "Unscaled" in result
+    assert "no length recorded" in result
+    assert "data-blade-span" not in result
+    assert "plate-ruler" not in result
+    assert "illustrated_leaf" in result

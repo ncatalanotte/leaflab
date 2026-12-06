@@ -20,6 +20,7 @@ from leaflab.chop_ui import chop_form
 from leaflab.collection_records import (
     VARIEGATION,
     CollectionRecords,
+    collection_genus,
     is_monstera,
     label_code,
     size_text,
@@ -2442,10 +2443,22 @@ def server(input, output, session):
                     "Reactivate plant" if plant["archived"] else "Archive plant",
                 ),
             )
-        grouped = {}
+        species_groups = {}
         for item in plants():
             name = species_name(item["species"])
-            grouped.setdefault(name.casefold(), (name, []))[1].append(item)
+            species_groups.setdefault(name.casefold(), (name, []))[1].append(item)
+        genera = {}
+        for key, (name, specimens) in species_groups.items():
+            genus = next(
+                (
+                    label
+                    for item in specimens
+                    if (label := collection_genus(name, item["nickname"]))
+                    != "Other plants"
+                ),
+                "Other plants",
+            )
+            genera.setdefault(genus, []).append((key, name, specimens))
         covers = photos.latest(owner) if config.auth_url else {}
         by_plant = {}
         for leaf in owned_leaves():
@@ -2538,28 +2551,61 @@ def server(input, output, session):
                 )
             return ui.div(*cards, class_="species-specimens")
 
-        return ui.TagList(
+        def plant_count(count):
+            return ui.span(
+                f"{count} {'plant' if count == 1 else 'plants'}", class_="plant-phase"
+            )
+
+        def species_panel(key, name, specimens):
+            return ui.tags.details(
+                ui.tags.summary(
+                    ui.span(ui.tags.em(name), class_="leaf-record-title"),
+                    plant_count(len(specimens)),
+                    data_species_key=key,
+                ),
+                specimen_cards(specimens),
+                open=species_choice() == key,
+                class_="species-disclosure",
+            )
+
+        def genus_panel(genus, groups):
+            return ui.tags.details(
+                ui.tags.summary(
+                    ui.span(genus, class_="genus-name"),
+                    plant_count(sum(len(specimens) for _, _, specimens in groups)),
+                ),
+                ui.div(
+                    *(
+                        species_panel(*group)
+                        for group in sorted(
+                            groups,
+                            key=lambda group: (
+                                group[0].partition(" ")[2] or group[0],
+                                group[0],
+                            ),
+                        )
+                    ),
+                    class_="genus-species",
+                ),
+                open=len(genera) == 1
+                or any(species_choice() == key for key, _, _ in groups),
+                class_="genus-disclosure",
+                data_genus=genus,
+            )
+
+        return (
             ui.div(
                 *(
-                    ui.tags.details(
-                        ui.tags.summary(
-                            ui.span(ui.tags.em(name), class_="leaf-record-title"),
-                            ui.span(
-                                f"{len(items)} {'plant' if len(items) == 1 else 'plants'}",
-                                class_="plant-phase",
-                            ),
-                            data_species_key=key,
-                        ),
-                        specimen_cards(items),
-                        open=species_choice() == key,
-                        class_="species-disclosure",
+                    genus_panel(genus, groups)
+                    for genus, groups in sorted(
+                        genera.items(),
+                        key=lambda entry: (entry[0] == "Other plants", entry[0]),
                     )
-                    for key, (name, items) in sorted(grouped.items())
                 ),
                 class_="species-register",
             )
-            if grouped
-            else ui.p("Add a plant to start tracking its leaves."),
+            if genera
+            else ui.p("Add a plant to start tracking its leaves.")
         )
 
     @reactive.effect

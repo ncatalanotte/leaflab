@@ -26,6 +26,15 @@ def open_details(page, label):
     )
 
 
+def open_species(summary):
+    summary.wait_for(state="attached")
+    genus = summary.locator("xpath=ancestor::details[@data-genus]")
+    if not genus.evaluate("(panel) => panel.open"):
+        genus.locator(":scope > summary").click()
+    if not summary.evaluate("(header) => header.parentElement.open"):
+        summary.click()
+
+
 def test_mobile_journal(page):
     url = os.environ.get("LEAFLAB_TEST_APP_URL")
     if not url:
@@ -86,7 +95,7 @@ def test_mobile_journal(page):
     page.get_by_role("button", name="Start leaf", exact=True).click()
     expect(page.locator("#notice")).to_contain_text("Leaf started")
     page.get_by_role("button", name="All plants", exact=True).click()
-    page.locator("summary[data-species-key='anthurium browser test']").click()
+    open_species(page.locator("summary[data-species-key='anthurium browser test']"))
     page.get_by_role("button", name=f"Open {nickname}", exact=True).click()
     expect(page.get_by_role("heading", name="Active leaves")).to_be_visible()
     page.get_by_role("button", name="Open Leaf 1", exact=True).click()
@@ -153,7 +162,7 @@ def test_mobile_journal(page):
             "button", name=f"Open {nickname}", exact=True, include_hidden=True
         )
     )
-    group.locator("summary[data-species-key]").click()
+    open_species(group.locator("summary[data-species-key]"))
     specimen = group.locator(".specimen-card").filter(
         has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
     )
@@ -208,7 +217,7 @@ def test_mobile_journal(page):
     expect(page.locator("#width_summary")).to_contain_text("3.25 in")
     page.get_by_role("button", name="LeafLab Collection", exact=True).click()
     expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
-    group.locator("summary[data-species-key]").click()
+    open_species(group.locator("summary[data-species-key]"))
     placeholder = specimen.locator('[data-cut-off-placeholder="3"]')
     expect(placeholder).to_be_visible()
     expect(placeholder).to_have_css("fill", "rgb(255, 240, 179)")
@@ -282,7 +291,7 @@ def test_reference_scenario_and_scoped_export(page, tmp_path):
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
-    page.locator("summary[data-species-key]").first.click()
+    open_species(page.locator("summary[data-species-key]").first)
     page.get_by_role("button", name="Open North window", exact=True).click()
     page.get_by_role("button", name="Open Leaf 3", exact=True).click()
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
@@ -595,7 +604,11 @@ def test_paint_variegated_monstera_trace(page):
     page.get_by_role("button", name="Start leaf", exact=True).click()
     expect(page.locator("#notice")).to_contain_text("Leaf started")
     page.get_by_role("button", name="All plants", exact=True).click()
-    page.locator("summary[data-species-key='monstera deliciosa']").click()
+    open_species(
+        page.locator(
+            '[data-genus="Monstera"] summary[data-species-key="monstera deliciosa"]'
+        )
+    )
     card = page.locator(".specimen-card").filter(
         has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
     )
@@ -623,7 +636,11 @@ def test_paint_variegated_monstera_trace(page):
     expect(page.locator("#notice")).to_have_text("Leaf variegation saved.")
 
     page.get_by_role("button", name="LeafLab Collection", exact=True).click()
-    page.locator("summary[data-species-key='monstera deliciosa']").click()
+    open_species(
+        page.locator(
+            '[data-genus="Monstera"] summary[data-species-key="monstera deliciosa"]'
+        )
+    )
     expect(card.locator('path[data-variegation="solid"]')).to_have_attribute(
         "fill", "#bde5b5"
     )
@@ -722,7 +739,11 @@ def test_paint_variegated_monstera_trace(page):
     page.get_by_role("button", name="Save hardened leaf", exact=True).click()
     expect(page.get_by_role("button", name="Open Leaf 1", exact=True)).to_be_visible()
     page.get_by_role("button", name="All plants", exact=True).click()
-    page.locator("summary[data-species-key='monstera deliciosa']").click()
+    open_species(
+        page.locator(
+            '[data-genus="Monstera"] summary[data-species-key="monstera deliciosa"]'
+        )
+    )
     larger = page.locator(".specimen-card").filter(
         has=page.get_by_role("button", name=f"Open {nickname}", exact=True)
     )

@@ -33,7 +33,11 @@ def test_mobile_field_tools_use_the_selected_plant(page):
     page.get_by_label("Email").fill(str(owner.id))
     page.get_by_label("Password").fill("leaflab-test")
     page.get_by_role("button", name="Sign in", exact=True).click()
-    page.locator("summary[data-species-key='anthurium synthetic']").click()
+    genus = page.locator('[data-genus="Anthurium"]')
+    expect(genus.locator(":scope > summary")).to_be_visible()
+    if not genus.evaluate("(panel) => panel.open"):
+        genus.locator(":scope > summary").click()
+    genus.locator("summary[data-species-key='anthurium synthetic']").click()
     expect(
         page.get_by_role(
             "group", name=f"{name}, measured blade lengths. Leaf 1, 8.00 inches, final"

@@ -650,7 +650,12 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .label-preview .btn { margin-top: .6rem; }
 
 .species-register { margin-block: 1rem; }
+.genus-disclosure { background: var(--paper); }
+.genus-name { font: 400 clamp(1.5rem, 3vw, 2.1rem) var(--serif); }
+.genus-species { margin-block-start: .55rem; }
+.genus-species .species-disclosure { margin: .45rem 0 0; }
 .species-disclosure { background: var(--paper); }
+.genus-disclosure > summary,
 .species-disclosure > summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -659,10 +664,14 @@ details[open] > summary { margin-bottom: 0.75rem; }
   padding-block: .25rem;
   list-style: none;
 }
+.genus-disclosure > summary::-webkit-details-marker,
 .species-disclosure > summary::-webkit-details-marker { display: none; }
+.genus-disclosure > summary::after,
 .species-disclosure > summary::after { content: "+"; font-size: 1.25rem; }
+.genus-disclosure[open] > summary::after,
 .species-disclosure[open] > summary::after { content: "−"; }
 .species-disclosure .leaf-record-title { overflow-wrap: anywhere; }
+.genus-disclosure summary > .plant-phase,
 .species-disclosure summary > .plant-phase { margin: 0; }
 .species-specimens { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: .85rem; }
 .species-specimens .specimen-body h3 { margin: 0; }

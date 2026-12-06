@@ -49,6 +49,50 @@ def species_name(value):
     return aliases.get(name.casefold(), name)
 
 
+def collection_genus(scientific, nickname=""):
+    name = species_name(scientific)
+    abbreviation = re.fullmatch(r"([a-z])\.\s*(\S+).*", name.casefold())
+    if abbreviation:
+        initial, epithet = abbreviation.groups()
+        known = {
+            "a": {
+                "Alocasia": {
+                    "longiloba",
+                    "macrorrhiza",
+                    "macrorrhizos",
+                    "sabrina",
+                    "sebrina",
+                    "sulawesi",
+                    "zebrina",
+                },
+                "Anthurium": {
+                    "clarinervium",
+                    "crystallinum",
+                    "friedrichsthalii",
+                    "pallidiflorum",
+                    "veitchii",
+                    "villenaorum",
+                    "warocqueanum",
+                },
+            },
+            "m": {"Monstera": {"adansonii", "deliciosa"}},
+            "p": {"Philodendron": {"gloriosum", "melanochrysum", "verrucosum"}},
+        }.get(initial, {})
+        for genus, epithets in known.items():
+            if epithet in epithets:
+                return genus
+        nickname_genus = (
+            nickname.split(maxsplit=1)[0].title() if nickname.strip() else ""
+        )
+        return nickname_genus if nickname_genus in known else "Other plants"
+    first, _, _ = name.partition(" ")
+    return (
+        first.title()
+        if first.isalpha() and first.casefold() != "unknown"
+        else "Other plants"
+    )
+
+
 def label_code(prefix, key):
     return f"{prefix}-{UUID(str(key)).hex[:12].upper()}"
 

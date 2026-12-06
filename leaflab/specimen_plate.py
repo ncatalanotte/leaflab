@@ -9,7 +9,7 @@ def blade_rows(leaves, active):
     for leaf in sorted(leaves, key=lambda row: row["number"]):
         if (
             leaf["status"] in {"length_stable", "hardened"}
-            and leaf["final_quality"] == "observed"
+            and leaf["final_quality"] in {"observed", "approximate"}
             and leaf["final"]
         ):
             result.append(
@@ -17,7 +17,7 @@ def blade_rows(leaves, active):
                     leaf["number"],
                     float(leaf["final"]),
                     float(leaf["width"]) if leaf["width"] else None,
-                    "Final",
+                    "Final" if leaf["final_quality"] == "observed" else "Approx. final",
                 )
             )
         elif (reading := readings.get(leaf["id"])) and reading["last_length"]:
@@ -26,7 +26,9 @@ def blade_rows(leaves, active):
                     leaf["number"],
                     float(reading["last_length"]),
                     None,
-                    "Remaining" if reading.get("damaged") else "Latest",
+                    "Expanding · remaining blade"
+                    if reading.get("damaged")
+                    else "Expanding",
                 )
             )
     return result
@@ -54,6 +56,21 @@ def plate(leaves, active, name):
             f"Q {lobe + (end - lobe) * 0.51} {mid + half} {lobe} {mid + half} "
             f"Q {base} {mid + half} {base} {mid} Z"
         )
+        expanding = status.startswith("Expanding")
+        if expanding:
+            graphic.append(
+                ui.Tag(
+                    "rect",
+                    {
+                        "x": 0,
+                        "y": y - 2,
+                        "width": 365,
+                        "height": breadth + 31,
+                        "rx": 5,
+                        "class": "plate-growing-row",
+                    },
+                )
+            )
         graphic.extend(
             [
                 ui.Tag(
@@ -65,7 +82,11 @@ def plate(leaves, active, name):
                     "path",
                     {
                         "d": shape,
-                        "class": "plate-final" if status == "Final" else "plate-latest",
+                        "class": "plate-latest"
+                        if expanding
+                        else "plate-approximate"
+                        if status == "Approx. final"
+                        else "plate-final",
                         "data-length-in": length,
                         "data-width-in": width,
                         "data-blade-span": length * scale,
@@ -83,8 +104,16 @@ def plate(leaves, active, name):
                 ),
                 ui.Tag(
                     "text",
-                    {"x": base, "y": y + 13, "class": "plate-measurement"},
-                    f"{length:.2f} in · {status}",
+                    {
+                        "x": base,
+                        "y": y + 13,
+                        "class": "plate-measurement plate-growing-label"
+                        if expanding
+                        else "plate-measurement",
+                    },
+                    f"{status.upper()} · {length:.2f} in"
+                    if expanding
+                    else f"{length:.2f} in · {status}",
                 ),
             ]
         )
@@ -127,7 +156,7 @@ def plate(leaves, active, name):
             *graphic,
         ),
         ui.tags.figcaption(
-            "Blades share one scale. Shape is schematic; widths are to scale where measured. Dashed blades show the latest reading."
+            "Blades share one scale. Shape is schematic; widths are to scale where measured. Dashed, highlighted blades are still expanding. Approximate final lengths are labeled."
         ),
         ui.tags.button(
             "Download illustration",

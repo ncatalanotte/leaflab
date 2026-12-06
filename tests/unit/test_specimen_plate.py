@@ -33,8 +33,8 @@ def test_blades_use_a_common_scale_and_distinguish_latest_measurements():
             "id": 4,
             "number": 4,
             "status": "hardened",
-            "final_quality": "estimated",
-            "final": 99,
+            "final_quality": "approximate",
+            "final": 4,
             "width": None,
         },
     ]
@@ -42,7 +42,8 @@ def test_blades_use_a_common_scale_and_distinguish_latest_measurements():
     assert blade_rows(leaves, active) == [
         (1, 4, 2, "Final"),
         (2, 8, None, "Final"),
-        (3, 6, None, "Remaining"),
+        (3, 6, None, "Expanding · remaining blade"),
+        (4, 4, None, "Approx. final"),
     ]
     artwork = plate(leaves, active, "Test plant").children[0]
     blades = [path for path in artwork.children if "data-blade-span" in path.attrs]
@@ -51,3 +52,5 @@ def test_blades_use_a_common_scale_and_distinguish_latest_measurements():
     assert spans[2] == pytest.approx(spans[0] * 1.5)
     assert float(blades[0].attrs["data-width-in"]) == 2
     assert blades[2].attrs["class"] == "plate-latest"
+    assert blades[3].attrs["class"] == "plate-approximate"
+    assert "EXPANDING · REMAINING BLADE · 6.00 in" in str(artwork)

@@ -60,3 +60,33 @@ def test_blades_use_a_common_scale_and_distinguish_latest_measurements():
     assert all(line.attrs["x1"] == line.attrs["x2"] for line in axes)
     assert all(float(line.attrs["y2"]) > float(line.attrs["y1"]) for line in axes)
     assert len({line.attrs["x1"] for line in axes}) == 4
+
+
+def test_forecast_tail_does_not_shrink_the_measured_blades():
+    leaf = {
+        "id": 1,
+        "number": 1,
+        "status": "expanding",
+        "final_quality": None,
+        "final": None,
+        "width": None,
+    }
+    active = [{"id": 1, "last_length": 14, "damaged": True}]
+    forecast = {
+        "bounds": [14, 21, 23, 26, 31, 36, None],
+        "illustrated_end": 49,
+        "remaining": True,
+    }
+
+    def parts(forecasts):
+        drawing = plate([leaf], active, "Test plant", forecasts).children[0].children[0]
+        blade = next(
+            path for path in drawing.children if "data-blade-span" in path.attrs
+        )
+        return float(blade.attrs["data-blade-span"]), drawing
+
+    length, _ = parts(None)
+    with_forecast, drawing = parts({1: forecast})
+    assert with_forecast == length
+    assert with_forecast == 156
+    assert int(drawing.attrs["height"]) < 360

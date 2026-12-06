@@ -106,3 +106,55 @@ def test_leaf_illustration_scrolls_only_when_wider_than_its_container(page):
         > 0
     )
     assert large.evaluate("(region) => region.scrollHeight === region.clientHeight")
+
+
+def test_forecast_legend_labels_do_not_overlap(page):
+    from pathlib import Path
+
+    from leaflab.specimen_plate import plate
+
+    leaves = [
+        {
+            "id": 1,
+            "number": 1,
+            "status": "length_stable",
+            "final_quality": "observed",
+            "final": 14,
+            "width": None,
+        },
+        {
+            "id": 2,
+            "number": 2,
+            "status": "length_stable",
+            "final_quality": "approximate",
+            "final": 14,
+            "width": None,
+        },
+        {
+            "id": 3,
+            "number": 3,
+            "status": "expanding",
+            "final_quality": None,
+            "final": None,
+            "width": None,
+        },
+    ]
+    forecast = {
+        "bounds": [14, 20.97, 23.16, 26.41, 30.82, 36.10, None],
+        "illustrated_end": 49,
+        "remaining": True,
+    }
+    css = Path("www/styles.css").read_text()
+    illustration = plate(
+        leaves, [{"id": 3, "last_length": 14, "damaged": True}], "Sample", {3: forecast}
+    )
+    page.set_content(
+        f"<style>{css}</style><main style='width:300px'>{illustration}</main>"
+    )
+    labels = page.locator(".plate-band-label")
+    expect(labels).to_have_count(6)
+    assert labels.evaluate_all("""labels => labels.every((left, i) => labels.slice(i+1).every(right => {
+        const a = left.getBBox(), b = right.getBBox();
+        return a.x + a.width <= b.x || b.x + b.width <= a.x ||
+               a.y + a.height <= b.y || b.y + b.height <= a.y;
+    }))""")

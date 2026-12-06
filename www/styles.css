@@ -649,7 +649,7 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .specimen-visuals .plant-photo { max-height: 19rem; border-radius: .4rem; }
 .specimen-plate { margin: .6rem 0 0; min-width: 0; }
 .specimen-plate-scroll { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
-.specimen-plate-scroll svg { display: block; max-width: none; flex: none; }
+.specimen-plate-scroll svg { display: block; width: clamp(var(--plate-width), 100%, 360px); height: auto; max-width: none; }
 .specimen-plate-scroll:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
 .specimen-plate figcaption, .plate-note { color: var(--muted); font-size: .8rem; }
 .plate-index { font: 650 11px var(--sans); fill: var(--forest-dark); }

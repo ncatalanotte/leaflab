@@ -2,6 +2,8 @@
 
 from shiny import ui
 
+from .forecast_bands import MASS
+
 
 def blade_rows(leaves, active):
     readings = {row["id"]: row for row in active}
@@ -34,16 +36,78 @@ def blade_rows(leaves, active):
     return result
 
 
-def plate(leaves, active, name):
+def band_graph(bands, base, scale, y):
+    bounds = bands["bounds"]
+    ends = [*bounds[:-1], bands["illustrated_end"]]
+    parts = [
+        ui.Tag(
+            "text",
+            {"x": base, "y": y + 12, "class": "plate-growing-label plate-measurement"},
+            "Final remaining blade · model probability"
+            if bands["remaining"]
+            else "Final blade length · model probability",
+        )
+    ]
+    for index, (left, right) in enumerate(zip(ends, ends[1:])):
+        parts.append(
+            ui.Tag(
+                "rect",
+                {
+                    "x": base + left * scale,
+                    "y": y + 18,
+                    "width": (right - left) * scale,
+                    "height": 10,
+                    "class": f"plate-band plate-band-{index}",
+                    "data-probability": MASS[index],
+                },
+            )
+        )
+    labels = []
+    for index, (lo, hi, probability) in enumerate(
+        zip(bounds, bounds[1:], MASS, strict=False)
+    ):
+        interval = f"{lo:.2f}–{hi:.2f}" if hi is not None else f"≥ {lo:.2f}"
+        label = f"{probability}% · {interval} in"
+        labels.append(label)
+        x = 6 + (index % 2) * 180
+        row = index // 2
+        parts.extend(
+            [
+                ui.Tag(
+                    "rect",
+                    {
+                        "x": x,
+                        "y": y + 38 + row * 16,
+                        "width": 7,
+                        "height": 7,
+                        "class": f"plate-band plate-band-{index}",
+                    },
+                ),
+                ui.Tag(
+                    "text",
+                    {"x": x + 11, "y": y + 45 + row * 16, "class": "plate-measurement"},
+                    label,
+                ),
+            ]
+        )
+    return parts, labels
+
+
+def plate(leaves, active, name, forecasts=None):
     rows = blade_rows(leaves, active)
     if not rows:
         return ui.p("Record a leaf length to see its blade here.", class_="plate-note")
 
     # Use one uniform scale for lengths and any measured widths.
-    scale = 292 / max(row[1] for row in rows)
+    forecasts = forecasts or {}
+    scale = 292 / max(
+        [row[1] for row in rows]
+        + [band["illustrated_end"] for band in forecasts.values() if band]
+    )
     base = 62
     y = 5
     graphic = []
+    band_summaries = []
     for number, length, width, status in rows:
         end = base + length * scale
         breadth = width * scale if width else min(23, length * scale * 0.2)
@@ -118,6 +182,20 @@ def plate(leaves, active, name):
             ]
         )
         y += breadth + 31
+        if expanding and (bands := forecasts.get(number)):
+            parts, labels = band_graph(bands, base, scale, y)
+            graphic.extend(parts)
+            y += 87
+            band_summaries.append(f"Leaf {number} final forecast: " + "; ".join(labels))
+        elif expanding and number in forecasts:
+            graphic.append(
+                ui.Tag(
+                    "text",
+                    {"x": base, "y": y + 10, "class": "plate-measurement"},
+                    "No probability forecast available yet",
+                )
+            )
+            y += 18
 
     ruler = next(
         (value for value in (10, 5, 2, 1, 0.5, 0.25, 0.1) if value * scale <= 160), None
@@ -151,12 +229,18 @@ def plate(leaves, active, name):
             {
                 "viewBox": f"0 0 365 {y + 15}",
                 "role": "img",
-                "aria-label": f"{name}, measured blade lengths. {summary}",
+                "aria-label": f"{name}, measured blade lengths. {summary}. "
+                + ". ".join(band_summaries)
+                if band_summaries
+                else f"{name}, measured blade lengths. {summary}",
             },
             *graphic,
         ),
         ui.tags.figcaption(
-            "Blades share one scale. Shape is schematic; widths are to scale where measured. Dashed, highlighted blades are still expanding. Approximate final lengths are labeled."
+            "Blades share one scale. Shape is schematic; widths are to scale where measured. Dashed, highlighted blades are still expanding. Approximate final lengths are labeled.",
+            " Bands use a model-based distribution of future growth with no further damage. Percentages are conditional estimates without historical calibration. The color strip ends at the 99th percentile."
+            if band_summaries
+            else "",
         ),
         ui.tags.button(
             "Download illustration",

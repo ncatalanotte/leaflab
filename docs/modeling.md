@@ -40,3 +40,14 @@ observation span and amount of expected growth. A separately marked new break
 resets this comparison. After the reference curve plateaus, the estimate
 tracks the last measured remaining length until a final length is confirmed.
 Damaged readings stay out of the intact model and its scores.
+
+The Collection illustration divides the final-length forecast into six
+probability bands using the 10th, 25th, 50th, 75th and 90th percentiles.
+It treats the current expected endpoint as the median and applies a lognormal
+distribution to the growth remaining above the latest reading. Dispersion
+widens with recent daily growth-rate variation and has a larger minimum for
+damaged leaves. Bands use the remaining-blade model after a documented break,
+conditional on no additional damage. The rates only include intervals of six
+hours or more. These estimates have not been calibrated against historical
+outcomes. The diagram caps the plotted top band at the 99th percentile for
+readability, while the upper band label remains open-ended.

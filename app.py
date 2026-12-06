@@ -37,6 +37,7 @@ from leaflab.diagnostics import replay_fit, revision_reasons
 from leaflab.domain import DomainError, local_time, split_at_damage
 from leaflab.field_ui import panel as field_panel
 from leaflab.field_ui import register as register_field
+from leaflab.forecast_bands import forecast_bands
 from leaflab.insights import (
     all_leaves,
     benchmarks,
@@ -1663,6 +1664,13 @@ def server(input, output, session):
                                     plant_leaves,
                                     readings_by_plant.get(key, []),
                                     card_name,
+                                    {
+                                        row["number"]: forecast_bands(
+                                            service.get_dashboard(owner, row["id"])
+                                        )
+                                        for row in readings_by_plant.get(key, [])
+                                        if row["last_length"]
+                                    },
                                 ),
                                 class_="specimen-visuals" if key in covers else "",
                             ),

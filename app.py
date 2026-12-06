@@ -51,9 +51,11 @@ from leaflab.insights import (
     expanding_leaves,
 )
 from leaflab.leaf_trace import (
+    SHARED_OUTLINE_PREFIX,
     VARIEGATION_COLORS,
     effective_outline,
     latest_outline_source,
+    outline_species_key,
     reviewed_trace,
     selected_paint_color,
 )
@@ -225,11 +227,16 @@ def trace_brush(prefix):
     )
 
 
-def leaf_outline_choices(source=None):
+def leaf_outline_choices(source=None, shared=None):
     choices = {"inherit": "Use the plant default"}
     if source:
         choices["saved_trace"] = f"Saved plant outline · Leaf {source['number']}"
-    return {**choices, **BLADE_SHAPE_CHOICES, "photo": "Trace from photo"}
+    return {
+        **choices,
+        **(shared or {}),
+        **BLADE_SHAPE_CHOICES,
+        "photo": "Trace from photo",
+    }
 
 
 def leaf_outline_picker(prefix):
@@ -240,7 +247,7 @@ def leaf_outline_picker(prefix):
             leaf_outline_choices(),
         ),
         ui.panel_conditional(
-            f"input.{prefix}_leaf_outline === 'saved_trace'",
+            f"input.{prefix}_leaf_outline === 'saved_trace' || (input.{prefix}_leaf_outline || '').startsWith('{SHARED_OUTLINE_PREFIX}')",
             ui.p("This copies the saved shape and uses this leaf’s measurements."),
         ),
         ui.panel_conditional(
@@ -453,6 +460,33 @@ def server(input, output, session):
     def saved_outline_source():
         return latest_outline_source(leaves())
 
+    @reactive.calc
+    def shared_outline_options():
+        target = record_for(plants(), selected_plant())
+        if not target:
+            return {}
+        candidates = {
+            plant["id"]: plant
+            for plant in plants()
+            if plant["id"] != target["id"]
+            and outline_species_key(plant["species"])
+            == outline_species_key(target["species"])
+        }
+        if not candidates:
+            return {}
+        # All candidates belong to the signed-in owner. Leave source traces with their plants.
+        by_plant = {key: [] for key in candidates}
+        for leaf in owned_leaves():
+            if leaf["plant_id"] in by_plant:
+                by_plant[leaf["plant_id"]].append(leaf)
+        return {
+            f"{SHARED_OUTLINE_PREFIX}{key}": (
+                f"From {plant['display_name']} · Leaf {source['number']}"
+            )
+            for key, plant in candidates.items()
+            if (source := latest_outline_source(by_plant[key]))
+        }
+
     outline_choice_context = reactive.value(None)
 
     @reactive.effect
@@ -461,12 +495,17 @@ def server(input, output, session):
             outline_choice_context.set(None)
             return
         source = saved_outline_source()
-        context = (selected_plant(), source["id"] if source else None)
+        shared = shared_outline_options()
+        context = (
+            selected_plant(),
+            source["id"] if source else None,
+            tuple(shared.items()),
+        )
         with reactive.isolate():
             if outline_choice_context.get() == context:
                 return
         outline_choice_context.set(context)
-        choices = leaf_outline_choices(source)
+        choices = leaf_outline_choices(source, shared)
         for prefix in ("new", "historical"):
             ui.update_select(
                 f"{prefix}_leaf_outline", choices=choices, selected="inherit"
@@ -2552,14 +2591,17 @@ def server(input, output, session):
 
     def plant_outline_control(plant):
         source = saved_outline_source()
-        choices = dict(BLADE_SHAPE_CHOICES)
+        choices = {**BLADE_SHAPE_CHOICES, **shared_outline_options()}
         if source:
             choices["saved_trace"] = f"Latest saved trace · Leaf {source['number']}"
+        source_plant = plant["outline_source_plant_id"]
         default = (
             "saved_trace"
-            if plant["reuse_blade_trace"] and source
-            else plant["blade_shape"]
+            if not source_plant
+            else f"{SHARED_OUTLINE_PREFIX}{source_plant}"
         )
+        if not plant["reuse_blade_trace"] or default not in choices:
+            default = plant["blade_shape"]
         return ui.tags.details(
             ui.tags.summary("Plant default outline"),
             ui.p("New leaves use this outline unless you choose a different one."),
@@ -2613,7 +2655,7 @@ def server(input, output, session):
 
     def reviewed_leaf_outline(prefix):
         outline = input[f"{prefix}_leaf_outline"]()
-        if outline == "saved_trace":
+        if outline == "saved_trace" or outline.startswith(SHARED_OUTLINE_PREFIX):
             return outline, None
         if outline not in {"inherit", "photo", *BLADE_SHAPE_CHOICES}:
             raise DomainError("Choose a leaf outline.")
@@ -3401,6 +3443,7 @@ def server(input, output, session):
             "inherit": "Use the current plant default",
             **BLADE_SHAPE_CHOICES,
         }
+        choices.update(shared_outline_options())
         original = leaf["blade_shape"]
         original_label = (
             "Photo trace"
@@ -3415,7 +3458,9 @@ def server(input, output, session):
             "Photo trace" if trace else BLADE_SHAPE_CHOICES.get(shape, "Plant outline")
         )
         override = leaf["outline_override"]
-        selection = ("saved_trace" if trace else shape) if override else "original"
+        if override:
+            choices["current"] = f"Keep current outline · {label}"
+        selection = "current" if override else "original"
         return ui.tags.details(
             ui.tags.summary(f"Edit leaf outline · {label}"),
             ui.input_select(

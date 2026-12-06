@@ -7,6 +7,7 @@ from math import hypot
 import numpy as np
 from scipy import ndimage
 
+from .collection_records import species_name
 from .domain import DomainError
 
 MASK_LIMIT = 256
@@ -18,6 +19,24 @@ VARIEGATION_COLORS = {
     "Yellow": "#f4d77f",
     "Mint": "#bde5b5",
 }
+
+
+SHARED_OUTLINE_PREFIX = "shared_trace:"
+
+
+def outline_species_key(name):
+    key = species_name(name).casefold()
+    if key in {
+        "a. zebrina",
+        "a.zebrina",
+        "alocasia zebrina",
+        "a. sebrina",
+        "alocasia sebrina",
+        "a. sabrina",
+        "alocasia sabrina",
+    }:
+        return "alocasia zebrina"
+    return key
 
 
 def effective_outline(leaf):

@@ -190,3 +190,58 @@ def test_monstera_chop_groups_pieces_and_retains_mother_journal(tmp_path, monkey
             uuid4(),
         )
     assert len(records.index(owner)["chops"]) == 1
+
+
+def test_share_outline_with_same_species_and_keep_existing_geometry():
+    url = os.environ.get("LEAFLAB_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set the isolated runtime PostgreSQL URL")
+    from leaflab.service import json_data
+
+    owner, other_owner = Owner(uuid4()), Owner(uuid4())
+    service = Service(engine_for(url))
+    green = service.create_plant(owner, species="Alocasia zebrina")
+    red = service.create_plant(owner, species="A. sebrina")
+    other = service.create_plant(owner, species="Anthurium clarinervium")
+    private = service.create_plant(other_owner, species="Alocasia zebrina")
+    trace = dict(
+        path="M 0 0 L 1 0 L .5 1 Z",
+        width_ratio=0.5,
+        attachment_x=0.5,
+        tip_x=0.5,
+        lobe_height=0,
+        variegation={"color": "#f4efd7", "solid": "M 0 0 L 1 0 L .5 1 Z"},
+    )
+    first = service.log_hardened_leaf(
+        owner,
+        green["id"],
+        length="7",
+        blade_shape="photo",
+        blade_trace=json_data(trace),
+    )
+    pick = f"shared_trace:{green['id']}"
+    service.set_plant_outline(owner, red["id"], pick)
+    inherited = service.log_hardened_leaf(owner, red["id"], length="8")
+    assert inherited["blade_trace"]["template_leaf_id"] == str(first["id"])
+    assert "variegation" not in inherited["blade_trace"]
+    with pytest.raises(DomainError, match="from this species"):
+        service.set_plant_outline(owner, other["id"], pick)
+    with pytest.raises(DomainError, match="from this species"):
+        service.set_leaf_outline(
+            owner, inherited["id"], f"shared_trace:{private['id']}"
+        )
+    trace["path"] = "M 0 0 L 1 0 L .7 1 Z"
+    later = service.log_hardened_leaf(
+        owner,
+        green["id"],
+        length="8",
+        blade_shape="photo",
+        blade_trace=json_data(trace),
+    )
+    fresh = service.log_hardened_leaf(owner, red["id"], length="9")
+    assert fresh["blade_trace"]["template_leaf_id"] == str(later["id"])
+    service.set_leaf_outline(owner, inherited["id"], pick)
+    kept = service.leaves(owner, red["id"])[1]
+    assert kept["final"] == Decimal("8")
+    assert kept["blade_trace"]["template_leaf_id"] == str(first["id"])
+    assert kept["outline_override"]["trace"]["template_leaf_id"] == str(later["id"])

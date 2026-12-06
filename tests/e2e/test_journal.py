@@ -699,3 +699,19 @@ def test_paint_variegated_monstera_trace(page):
     expect(history.get_by_role("heading", name="Inherited leaves")).to_be_visible()
     history.get_by_role("button", name="Open cutting record").nth(1).click()
     expect(page.get_by_text("Stem variegation · Sectoral")).to_be_visible()
+
+    page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+    expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Plant", exact=True).click()
+    page.get_by_label("Scientific name").fill("Monstera deliciosa")
+    recipient = f"Shared shape {uuid4().hex[:8]}"
+    page.get_by_label("Nickname", exact=True).fill(recipient)
+    page.get_by_role("button", name="Add plant").click()
+    expect(page.get_by_role("heading", name=recipient, exact=True)).to_be_visible()
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="New leaf", exact=True).click()
+    choices = page.locator("#new_leaf_outline").locator("option")
+    expect(choices.get_by_text(f"From {nickname} · Leaf 2", exact=True)).to_have_count(
+        1
+    )

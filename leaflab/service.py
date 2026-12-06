@@ -14,9 +14,11 @@ from .db import insert, one, rows, transaction
 from .domain import DomainError, inches, local_time, split_at_damage
 from .field import record_forecast
 from .leaf_trace import (
+    SHARED_OUTLINE_PREFIX,
     copy_outline,
     effective_outline,
     latest_outline_source,
+    outline_species_key,
     repaint_trace,
 )
 from .model import Reference
@@ -142,22 +144,27 @@ class Service:
             )
             if not row:
                 raise DomainError("Select a plant.")
-            if choice == "saved_trace":
+            reuse = choice == "saved_trace" or choice.startswith(SHARED_OUTLINE_PREFIX)
+            source_plant = None
+            if reuse:
                 self._plant_outline(conn, owner, row, choice)
+                if choice.startswith(SHARED_OUTLINE_PREFIX):
+                    source_plant = UUID(choice.removeprefix(SHARED_OUTLINE_PREFIX))
             elif choice not in BLADE_SHAPE_CHOICES:
                 raise DomainError("Choose a plant outline.")
-            if choice != "saved_trace" and choice != row["blade_shape"]:
+            if not reuse and choice != row["blade_shape"]:
                 conn.execute(
                     text("""UPDATE leaflab.leaves SET blade_shape=:old
                             WHERE owner_id=:o AND plant_id=:p AND blade_shape IS NULL"""),
                     dict(old=row["blade_shape"], o=owner.id, p=plant),
                 )
             conn.execute(
-                text("""UPDATE leaflab.plants SET blade_shape=:shape, reuse_blade_trace=:reuse
-                        WHERE owner_id=:o AND id=:p"""),
+                text("""UPDATE leaflab.plants SET blade_shape=:shape, reuse_blade_trace=:reuse,
+                        outline_source_plant_id=:source WHERE owner_id=:o AND id=:p"""),
                 dict(
-                    shape=row["blade_shape"] if choice == "saved_trace" else choice,
-                    reuse=choice == "saved_trace",
+                    shape=row["blade_shape"] if reuse else choice,
+                    reuse=reuse,
+                    source=source_plant,
                     o=owner.id,
                     p=plant,
                 ),
@@ -166,18 +173,46 @@ class Service:
     def _plant_outline(self, conn, owner, plant, choice):
         use_default = choice == "inherit"
         if use_default:
-            choice = (
-                "saved_trace" if plant["reuse_blade_trace"] else plant["blade_shape"]
-            )
-        if choice == "saved_trace":
+            source_id = plant["outline_source_plant_id"]
+            if plant["reuse_blade_trace"]:
+                choice = (
+                    f"{SHARED_OUTLINE_PREFIX}{source_id}"
+                    if source_id
+                    else "saved_trace"
+                )
+            else:
+                choice = plant["blade_shape"]
+        if choice == "saved_trace" or choice.startswith(SHARED_OUTLINE_PREFIX):
+            source_plant = plant
+            if choice != "saved_trace":
+                try:
+                    key = UUID(choice.removeprefix(SHARED_OUTLINE_PREFIX))
+                except ValueError as exc:
+                    raise DomainError(
+                        "Choose a saved outline from this species."
+                    ) from exc
+                source_plant = one(
+                    conn,
+                    "SELECT * FROM leaflab.plants WHERE owner_id=:o AND id=:p",
+                    o=owner.id,
+                    p=key,
+                )
+                if not source_plant or outline_species_key(
+                    source_plant["species"]
+                ) != outline_species_key(plant["species"]):
+                    if use_default:
+                        return plant["blade_shape"], None
+                    raise DomainError("Choose a saved outline from this species.")
             source = latest_outline_source(
-                self._records(conn, owner, "leaves", "AND plant_id=:p", p=plant["id"])
+                self._records(
+                    conn, owner, "leaves", "AND plant_id=:p", p=source_plant["id"]
+                )
             )
             if source:
                 return "photo", copy_outline(source)
             if use_default:
                 return plant["blade_shape"], None
-            raise DomainError("Trace a leaf on this plant before reusing its outline.")
+            raise DomainError("Choose a plant with a saved photo trace.")
         if choice not in BLADE_SHAPE_CHOICES:
             raise DomainError("Choose a leaf outline.")
         return choice, None
@@ -185,6 +220,8 @@ class Service:
     def set_leaf_outline(self, owner, leaf, choice):
         with transaction(self.engine, owner) as conn:
             item = self._lock(conn, owner, leaf)
+            if choice == "current":
+                return
             override = None
             if choice != "original":
                 plant = one(
@@ -300,8 +337,10 @@ class Service:
                 raise DomainError(
                     "Confirm simultaneous growth to start another active leaf"
                 )
-            if fields.get("blade_shape") in (None, "saved_trace"):
-                choice = fields.get("blade_shape") or "inherit"
+            choice = fields.get("blade_shape") or "inherit"
+            if choice in ("inherit", "saved_trace") or choice.startswith(
+                SHARED_OUTLINE_PREFIX
+            ):
                 shape, trace = self._plant_outline(conn, owner, parent, choice)
                 fields.update(
                     blade_shape=shape, blade_trace=json_data(trace) if trace else None

@@ -52,6 +52,7 @@ def restore_export(engine, owner, exported):
                 )
             if table == "propagation":
                 records = sorted(records, key=lambda row: row["created_at"])
+            shared_sources = []
             for record in records:
                 if table == "plants":
                     record = {
@@ -60,6 +61,7 @@ def restore_export(engine, owner, exported):
                         "initial_pot_id": None,
                         "initial_pot_on": None,
                         "reuse_blade_trace": False,
+                        "outline_source_plant_id": None,
                         **record,
                     }
                 if table == "measurements":
@@ -98,6 +100,11 @@ def restore_export(engine, owner, exported):
                         | record
                     )
                     record.setdefault("cut_off", False)
+                if table == "plants" and record.get("outline_source_plant_id"):
+                    shared_sources.append(
+                        (record["id"], record["outline_source_plant_id"])
+                    )
+                    record = {**record, "outline_source_plant_id": None}
                 if set(record) != columns or UUID(str(record["owner_id"])) != owner.id:
                     raise ValueError(
                         "Backup fields or owner do not match the restore destination"
@@ -119,6 +126,12 @@ def restore_export(engine, owner, exported):
                         else value
                         for field, value in record.items()
                     },
+                )
+            for plant, source in shared_sources:
+                conn.execute(
+                    text("""UPDATE leaflab.plants SET outline_source_plant_id=:source
+                            WHERE owner_id=:owner AND id=:plant"""),
+                    dict(source=source, owner=owner.id, plant=plant),
                 )
     return {table: len(exported.get(table, [])) for table in TABLES}
 

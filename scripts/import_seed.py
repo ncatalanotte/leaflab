@@ -25,6 +25,7 @@ UUID_FIELDS = {
     "forecast_id",
     "measurement_id",
     "initial_pot_id",
+    "outline_source_plant_id",
     "pot_id",
     "parent_plant_id",
     "resulting_plant_id",
@@ -76,6 +77,7 @@ def import_seed(engine, owner, seed, dry_run=True):
                 text(f"SELECT * FROM leaflab.{table} LIMIT 0")
             ).keys()
             counts[table] = 0
+            shared_sources = []
             for record in seed.get(table, []):
                 values = convert(owner, table, record, columns)
                 exists = conn.execute(
@@ -83,8 +85,18 @@ def import_seed(engine, owner, seed, dry_run=True):
                     dict(o=owner.id, i=values["id"]),
                 ).first()
                 if not exists:
+                    if table == "plants" and values.get("outline_source_plant_id"):
+                        shared_sources.append(
+                            (values["id"], values.pop("outline_source_plant_id"))
+                        )
                     insert(conn, table, owner_id=owner.id, **values)
                     counts[table] += 1
+            for plant, source in shared_sources:
+                conn.execute(
+                    text("""UPDATE leaflab.plants SET outline_source_plant_id=:source
+                            WHERE owner_id=:owner AND id=:plant"""),
+                    dict(source=source, owner=owner.id, plant=plant),
+                )
         if dry_run:
             savepoint.rollback()
         else:

@@ -514,12 +514,19 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
 
 
 def upload_synthetic_trace(page, form):
-    # Use a local PNG and the manual mask tools so the test runs without a model download.
+    # Use a local synthetic photo with an isolated blade.
     with page.expect_file_chooser() as picker:
         form.get_by_role("button", name="Choose leaf photo").click()
     image = page.evaluate("""() => {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 120;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#f0ead9';
+        ctx.fillRect(0, 0, 120, 120);
+        ctx.fillStyle = '#386632';
+        ctx.beginPath();
+        ctx.arc(60, 60, 32, 0, 2 * Math.PI);
+        ctx.fill();
         return Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
     }""")
     picker.value.set_files(
@@ -530,6 +537,7 @@ def upload_synthetic_trace(page, form):
     return canvas
 
 
+@pytest.mark.browser_context_args(has_touch=True)
 def test_paint_variegated_monstera_trace(page):
     url = os.environ.get("LEAFLAB_TEST_APP_URL")
     if not url:
@@ -554,9 +562,11 @@ def test_paint_variegated_monstera_trace(page):
     canvas = upload_synthetic_trace(page, new_form)
     mode = new_form.get_by_label("Trace tool")
     size = new_form.get_by_label("Brush size")
-    size.fill("32")
-    mode.select_option("paint")
-    canvas.click(position={"x": 60, "y": 60})
+    canvas.tap(position={"x": 60, "y": 60})
+    expect(new_form.locator("[role=status]").first).to_contain_text(
+        "Review the green area"
+    )
+    expect(page.get_by_role("heading", name=nickname, exact=True)).to_be_visible()
     size.fill("3")
     mode.select_option("erase")
     for x, y in ((48, 58), (72, 58), (72, 74)):

@@ -1,23 +1,33 @@
-const modelName = "onnx-community/sam2.1-hiera-tiny-ONNX";
-const revision = "b9034919d2d898944252ac8984061e0efa48ed21";
-let loader;
+const constrainedDevice = matchMedia("(pointer: coarse)").matches ||
+  navigator.maxTouchPoints > 0 || (navigator.deviceMemory ?? Infinity) <= 4;
 let variegationColor = "";
 Shiny.addCustomMessageHandler("leaflab.variegationColor", color => {
   variegationColor = color;
 });
 
-function loadModel() {
-  loader ??= import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2")
-    .then(async library => {
-      library.env.allowLocalModels = false;
-      library.env.backends.onnx.wasm.numThreads = 1;
-      const [model, processor] = await Promise.all([
-        library.Sam2Model.from_pretrained(modelName, {revision, device: "wasm", dtype: "q8"}),
-        library.AutoProcessor.from_pretrained(modelName, {revision}),
-      ]);
-      return {library, model, processor};
-    }).catch(error => { loader = null; throw error; });
-  return loader;
+async function traceBitmap(file) {
+  const header = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+  let shortEdge;
+  if (header.byteLength >= 24 && header.getUint32(0) === 0x89504e47) {
+    shortEdge = Math.min(header.getUint32(16), header.getUint32(20));
+  } else if (header.byteLength >= 2 && header.getUint16(0) === 0xffd8) {
+    for (let i = 2; i + 8 < header.byteLength;) {
+      if (header.getUint8(i++) !== 0xff) break;
+      while (i < header.byteLength && header.getUint8(i) === 0xff) i++;
+      if (i + 7 >= header.byteLength) break;
+      const marker = header.getUint8(i++);
+      if (marker === 0xda || marker === 0xd9) break;
+      const length = header.getUint16(i);
+      if (length < 2) break;
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker) && length >= 7) {
+        shortEdge = Math.min(header.getUint16(i + 3), header.getUint16(i + 5));
+        break;
+      }
+      i += length;
+    }
+  }
+  const limit = constrainedDevice ? 480 : 640;
+  return createImageBitmap(file, {resizeWidth: Math.max(1, Math.min(shortEdge || limit, limit))});
 }
 
 // Background connected to the image boundary is exterior, including open edge splits.
@@ -107,7 +117,41 @@ function initialize(editor) {
     }
     fields.querySelector("input").focus();
   });
-  let image, mask, raw, embedding, attachment, tip, prompts, generation = 0, drawing = false, busy = false;
+  let image, mask, attachment, tip, prompts, generation = 0, drawing = false, busy = false;
+  let worker, cancelRequest, requestId = 0, lightweight = constrainedDevice;
+  let tracedImageId;
+
+  function stopWorker() {
+    cancelRequest?.();
+    worker?.terminate();
+    worker = null;
+  }
+
+  function requestMask() {
+    worker ??= new Worker(new URL("./leaf-segmentation.js", import.meta.url), {type: "module"});
+    const id = ++requestId;
+    const {width, height} = image;
+    const pixels = image.getContext("2d").getImageData(0, 0, width, height).data;
+    return new Promise((resolve, reject) => {
+      const settle = (result, error) => {
+        clearTimeout(timeout);
+        worker?.removeEventListener("message", onMessage);
+        worker?.removeEventListener("error", onError);
+        cancelRequest = null;
+        if (error) reject(error);
+        else resolve(result);
+      };
+      const onMessage = ({data}) => {
+        if (data.id === id) settle(data.mask, data.failed && new Error("Trace failed"));
+      };
+      const onError = () => settle(null, new Error("Trace worker unavailable"));
+      const timeout = setTimeout(onError, lightweight ? 5000 : 25000);
+      cancelRequest = onError;
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      worker.postMessage({id, imageId: tracedImageId, pixels, width, height, prompts, lightweight}, [pixels.buffer]);
+    });
+  }
 
   function clearConfirmation() {
     Shiny.setInputValue(`${prefix}_confirmed_leaf_trace`, null, {priority: "event"});
@@ -192,8 +236,10 @@ function initialize(editor) {
 
   function clear() {
     generation++;
+    stopWorker();
+    lightweight = constrainedDevice;
     hideSuggestion();
-    image = mask = raw = embedding = attachment = tip = null;
+    image = mask = attachment = tip = null;
     painted = previousPoint = null;
     paintMode.value = "solid";
     prompts = [];
@@ -215,9 +261,9 @@ function initialize(editor) {
     let bitmap;
     try {
       if (chosen.size > 25 * 1024 * 1024) throw new Error("large image");
-      bitmap = await createImageBitmap(chosen);
+      bitmap = await traceBitmap(chosen);
       if (token !== generation) return;
-      const ratio = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
+      const ratio = Math.min(1, (constrainedDevice ? 480 : 640) / Math.max(bitmap.width, bitmap.height));
       canvas.width = shade.width = Math.max(1, Math.round(bitmap.width * ratio));
       canvas.height = shade.height = Math.max(1, Math.round(bitmap.height * ratio));
       image = document.createElement("canvas");
@@ -225,10 +271,11 @@ function initialize(editor) {
       image.height = canvas.height;
       image.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       canvas.hidden = false;
+      tracedImageId = token;
       status.textContent = "Tap the blade to start tracing.";
       render();
     } catch {
-      if (token === generation) status.textContent = "Choose a JPEG or PNG photo under 25 MB.";
+      if (token === generation) status.textContent = "Choose a JPEG, PNG, or WebP photo under 25 MB.";
     } finally {
       bitmap?.close();
     }
@@ -237,38 +284,27 @@ function initialize(editor) {
   async function segment() {
     const token = generation;
     busy = true;
-    status.textContent = "Tracing… The first run downloads the model.";
+    status.textContent = lightweight ? "Tracing on this device…" : "Tracing… The first run downloads the model.";
     render();
     try {
-      const {library, model, processor} = await loadModel();
-      if (token !== generation) return;
-      if (!raw) {
-        const pixels = image.getContext("2d").getImageData(0, 0, image.width, image.height);
-        raw = new library.RawImage(pixels.data, image.width, image.height, 4);
+      let result;
+      try {
+        result = await requestMask();
+      } catch (error) {
+        if (token !== generation || lightweight) throw error;
+        stopWorker();
+        lightweight = true;
+        status.textContent = "Trying a lighter trace…";
+        result = await requestMask();
       }
-      const input = await processor(raw, {
-        input_points: [[prompts.map(([x, y]) => [x, y])]],
-        input_labels: [[prompts.map(([, , label]) => label)]],
-      });
       if (token !== generation) return;
-      const embeddings = embedding ?? await model.get_image_embeddings(input);
-      if (token !== generation) return;
-      embedding = embeddings;
-      const prediction = await model({...input, ...embeddings});
-      const [masks] = await processor.post_process_masks(
-        prediction.pred_masks, input.original_sizes, input.reshaped_input_sizes,
-      );
-      if (token !== generation) return;
-      const scores = Array.from(prediction.iou_scores.data);
-      const best = scores.indexOf(Math.max(...scores));
-      const area = canvas.width * canvas.height;
-      mask = Uint8Array.from(masks.data.slice(best * area, (best + 1) * area), Number);
-      status.textContent = "Review the green area. Correct the mask, then mark the attachment and tip.";
-    } catch (error) {
+      mask = result;
+      status.textContent = "Review the green area. Add leaf or background points, or use the brush to correct it.";
+    } catch {
       if (token === generation) {
+        stopWorker();
         prompts.pop();
         status.textContent = "Automatic tracing could not run. Try again or use Paint leaf to draw the mask.";
-        console.warn("Leaf outline inference failed", error);
       }
     } finally {
       if (token === generation) { busy = false; render(); }
@@ -369,6 +405,7 @@ function initialize(editor) {
       }
     }
     if (!painted) {
+      stopWorker();
       colorChoice.value = variegationColor;
       painted = new Uint8Array(mask.length);
       status.textContent = "Choose a color, then paint with Solid or Speckled. You can confirm without painting.";

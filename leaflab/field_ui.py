@@ -137,7 +137,7 @@ def register(
 
     def options(*, without=None):
         return {
-            str(plant["id"]): plant["nickname"]
+            str(plant["id"]): plant["display_name"]
             for plant in plants()
             if plant["id"] != without
         }
@@ -441,7 +441,8 @@ def register(
         return ui.tags.section(
             title,
             ui.p(
-                f"{plant['nickname']}" + (f" · Leaf {leaf['number']}" if leaf else "")
+                f"{plant['display_name']}"
+                + (f" · Leaf {leaf['number']}" if leaf else "")
             ),
             *controls,
             class_="analysis-panel",
@@ -1045,7 +1046,7 @@ def register(
             )
         if kind == "shelf":
             moves = records(entries, "shelf")
-            names = {str(item["id"]): item["nickname"] for item in plants()}
+            names = {str(item["id"]): item["display_name"] for item in plants()}
             locs = {}
             for row in moves:
                 if row["attributes"]["mode"] == "Plant move":
@@ -1221,7 +1222,7 @@ def register(
                 ),
             )
         if kind in {"milestone", "cross", "loss", "passport"}:
-            labels = {str(item["id"]): item["nickname"] for item in plants()}
+            labels = {str(item["id"]): item["display_name"] for item in plants()}
             if kind == "cross":
                 owned += [
                     row

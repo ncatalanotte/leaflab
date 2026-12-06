@@ -160,7 +160,7 @@ def register(
         existing = {}
         for pot in data["pots"]:
             names = [
-                plant["nickname"]
+                plant["display_name"]
                 for plant in plants()
                 if data["occupancy"].get(plant["id"]) == pot["id"]
             ]
@@ -277,7 +277,7 @@ def register(
         data = index()
         rows = data["propagation"]
         selected = record_for(rows, prop_choice())
-        people = options(plants(), lambda row: row["nickname"])
+        people = options(plants(), lambda row: row["display_name"])
         if not selected:
             return ui.TagList(
                 ui.h1("Propagation"),
@@ -355,7 +355,7 @@ def register(
             ui.p(ui.tags.em(selected["species"])),
             ui.p(" · ".join(str(value) for value in attributes if value)),
             route_button(
-                f"Parent · {parent['nickname']}", "plant", value=str(parent["id"])
+                f"Parent · {parent['display_name']}", "plant", value=str(parent["id"])
             )
             if parent
             else None,
@@ -372,7 +372,7 @@ def register(
                 [
                     selected["name"],
                     " · ".join(value for value in attributes if value),
-                    f"Parent {label_code('PLT', parent['id'])} · {parent['nickname']}"
+                    f"Parent {label_code('PLT', parent['id'])} · {parent['display_name']}"
                     if parent
                     else None,
                     f"Separated {selected['separated_on']:%b %d, %Y}"
@@ -427,7 +427,7 @@ def register(
             if selected["resulting_plant_id"]
             else ui.tags.details(
                 ui.tags.summary("Start plant journal"),
-                ui.input_text("promote_name", "Plant label", value=selected["name"]),
+                ui.input_text("promote_name", "Nickname (optional)"),
                 ui.input_select("promote_variegation", "Variegation", VARIEGATION),
                 ui.input_action_button("promote_prop", "Start plant journal"),
             )

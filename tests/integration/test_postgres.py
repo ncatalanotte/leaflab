@@ -596,3 +596,40 @@ def test_cut_off_leaf_keeps_its_measurements_and_archived_forecasts(service):
     assert other["number"] == 2
     assert not service.set_leaf_cut_off(owner, leaf_id, cut_off=False)["cut_off"]
     assert service.get_dashboard(owner, leaf_id)["current"] == forecast
+
+
+def test_removed_history_and_current_readings_with_uncertain_emergence(service):
+    owner = Owner(uuid4())
+    plant = service.create_plant(owner, species="Anthurium clarinervium")
+    assert plant["nickname"] == ""
+    removed = service.log_hardened_leaf(
+        owner, plant["id"], cut_off=True, length="10", width="5"
+    )
+    assert removed["number"] == 1 and removed["cut_off"]
+    assert removed["final"] is removed["width"] is removed["final_quality"] is None
+    assert not removed["reference_eligible"]
+    assert service.get_active_measurements(owner, removed["id"]) == []
+    assert service.get_forecast_history(owner, removed["id"]) == []
+
+    now = datetime.now(UTC)
+    for emergence in (now - timedelta(days=14), None):
+        current = service.start_leaf(
+            owner,
+            plant["id"],
+            emergence=emergence,
+            precision="approximate" if emergence else "exact",
+            initial="5.5",
+            initial_width="3.25",
+            initial_observed_at=now,
+            override=True,
+        )
+        assert current["emergence"] == emergence
+        (reading,) = service.get_active_measurements(owner, current["id"])
+        assert reading["observed_at"] == now
+        assert reading["precision"] == "exact"
+        assert reading["length_in"] == Decimal("5.5")
+        assert reading["width_in"] == Decimal("3.25")
+        forecast = service.run_forecast(
+            owner, current["id"], "UTC", target=now + timedelta(days=1)
+        )
+        assert forecast["endpoint"] is None

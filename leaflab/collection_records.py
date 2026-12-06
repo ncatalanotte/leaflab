@@ -227,7 +227,9 @@ class CollectionRecords:
                 WHERE owner_id=:o AND id=:id"""),
                 dict(
                     species=required(scientific, "a scientific name"),
-                    nickname=required(nickname, "a plant label"),
+                    nickname=required(nickname, "a nickname")
+                    if nickname.strip()
+                    else "",
                     common=common_name[:180] or None,
                     cultivar=cultivar[:180] or None,
                     variegation=variegation,
@@ -433,7 +435,7 @@ class CollectionRecords:
                 owner_id=owner.id,
                 species=record["species"],
                 common_name=record["common_name"],
-                nickname=required(nickname, "a plant label"),
+                nickname=required(nickname, "a nickname") if nickname.strip() else "",
                 variegation=variegation,
             )
             if record["pot_id"]:

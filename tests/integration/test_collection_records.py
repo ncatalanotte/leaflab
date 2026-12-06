@@ -72,8 +72,11 @@ def test_shared_pot_and_propagation_have_owner_scoped_stable_labels():
         records.split(owner, batch["id"], "Extra", on)
     child_code = label_code("PRO", child["id"])
     assert records.resolve(outsider, child_code) is None
-    result = records.promote(owner, child["id"], "Corm A", "Unknown", on)
-    assert records.promote(owner, child["id"], "Corm A", "Unknown", on) == result
+    result = records.promote(owner, child["id"], "", "Unknown", on)
+    assert (
+        records.promote(owner, child["id"], "Ignored on retry", "Unknown", on) == result
+    )
+    assert records.resolve(owner, label_code("PLT", result))[1]["nickname"] == ""
     assert records.resolve(owner, child_code)[1]["resulting_plant_id"] == result
     assert len(service.export_owner_data(owner)["propagation"]) == 3
 
@@ -86,7 +89,9 @@ def test_backfilled_pot_is_initial_placement_and_keeps_generated_identifier():
     service = Service(engine_for(url))
     records = CollectionRecords(service)
     first = service.create_plant(owner, species="Anthurium test")
-    assert first["nickname"].endswith(label_code("PLT", first["id"])[-5:])
+    code = label_code("PLT", first["id"])
+    assert first["nickname"] == ""
+    assert records.resolve(owner, code)[1]["id"] == first["id"]
     initial = dict(
         selection="new",
         dimensions=dict(
@@ -108,6 +113,18 @@ def test_backfilled_pot_is_initial_placement_and_keeps_generated_identifier():
     rows = {row["id"]: row for row in service.list_plants(owner)}
     assert rows[first["id"]]["initial_pot_on"] is None
     assert rows[other["id"]]["initial_pot_on"] == on
+    for nickname in ("Shelf plant", ""):
+        records.identify(
+            owner,
+            first["id"],
+            scientific=first["species"],
+            nickname=nickname,
+            common_name="",
+            cultivar="",
+            variegation="Unknown",
+            nursery_label="",
+        )
+        assert records.resolve(owner, code)[1]["nickname"] == nickname
     records.move(owner, first["id"], selection="", on=date(2026, 1, 3))
     assert records.index(owner)["occupancy"][first["id"]] is None
     assert records.index(owner)["occupancy"][other["id"]] == pot

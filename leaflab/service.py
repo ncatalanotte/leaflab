@@ -60,19 +60,19 @@ class Service:
     def list_plants(self, owner):
         with transaction(self.engine, owner) as conn:
             return self._records(
-                conn, owner, "plants", "ORDER BY archived,nickname,created_at"
+                conn,
+                owner,
+                "plants",
+                "ORDER BY archived,COALESCE(NULLIF(nickname,''),species),created_at",
             )
 
     def create_plant(self, owner, *, species, nickname="", pot_setup=None, **fields):
-        from .collection_records import assign_pot, label_code
+        from .collection_records import assign_pot
 
         scientific = species.strip()
         if not scientific:
             raise DomainError("Enter a scientific name.")
         plant_id = uuid4()
-        nickname = (
-            nickname.strip() or f"{scientific} · {label_code('PLT', plant_id)[-5:]}"
-        )
         with transaction(self.engine, owner) as conn:
             known = one(
                 conn,
@@ -131,6 +131,7 @@ class Service:
         *,
         emergence=None,
         initial=None,
+        initial_observed_at=None,
         initial_width=None,
         initial_unit="in",
         precision="exact",
@@ -189,16 +190,27 @@ class Service:
                     raise DomainError(
                         "Choose expanding to log an emergence measurement"
                     )
-                if not emergence or emergence > datetime.now(UTC):
+                observed_at = initial_observed_at or emergence
+                if (
+                    not observed_at
+                    or not observed_at.tzinfo
+                    or observed_at > datetime.now(UTC)
+                ):
+                    raise DomainError("Enter a valid time for the initial measurement.")
+                if (
+                    initial_observed_at
+                    and emergence
+                    and initial_observed_at <= emergence
+                ):
                     raise DomainError(
-                        "Enter a valid emergence time for the initial length"
+                        "The current measurement must follow the estimated emergence."
                     )
                 insert(
                     conn,
                     "measurements",
                     owner_id=owner.id,
                     leaf_id=leaf["id"],
-                    observed_at=emergence,
+                    observed_at=observed_at,
                     length_in=inches(initial, initial_unit),
                     original=initial,
                     unit=initial_unit,
@@ -207,8 +219,8 @@ class Service:
                     else None,
                     width_original=initial_width or None,
                     width_unit=initial_unit if initial_width else None,
-                    precision=precision,
-                    quality=precision,
+                    precision="exact" if initial_observed_at else precision,
+                    quality="observed" if initial_observed_at else precision,
                     request_id=leaf["id"],
                 )
             record_forecast(conn, owner, leaf, self._active(conn, owner, leaf["id"]))
@@ -219,17 +231,18 @@ class Service:
         owner,
         plant,
         *,
-        length,
+        length=None,
         width=None,
         unit="in",
         quality="observed",
+        cut_off=False,
         emergence=None,
         stable_at=None,
         hardened_at=None,
         notes=None,
         request_id=None,
     ):
-        if quality not in {"observed", "approximate"}:
+        if not cut_off and quality not in {"observed", "approximate"}:
             raise DomainError("Choose the quality of the final dimensions.")
         dates = [
             value for value in (emergence, stable_at, hardened_at) if value is not None
@@ -242,9 +255,10 @@ class Service:
             owner,
             plant,
             status="hardened",
-            final=inches(length, unit),
-            width=inches(width, unit) if width else None,
-            final_quality=quality,
+            cut_off=cut_off,
+            final=None if cut_off else inches(length, unit),
+            width=inches(width, unit) if width and not cut_off else None,
+            final_quality=None if cut_off else quality,
             emergence=emergence,
             stable_at=stable_at,
             hardened_at=hardened_at,
@@ -252,7 +266,9 @@ class Service:
             notes=notes or None,
             request_id=request_id,
             reference_eligible=False,
-            eligibility_reason="Final dimensions only; no expansion observations.",
+            eligibility_reason="Removed leaf without dimensions."
+            if cut_off
+            else "Final dimensions only; no expansion observations.",
         )
 
     def correct_hardened_dimensions(self, owner, leaf, *, length, width, unit, quality):
@@ -260,11 +276,7 @@ class Service:
             raise DomainError("Choose the quality of the final dimensions.")
         with transaction(self.engine, owner) as conn:
             item = self._lock(conn, owner, leaf)
-            if (
-                item["status"] != "hardened"
-                or item["final"] is None
-                or self._active(conn, owner, leaf)
-            ):
+            if item["status"] != "hardened" or self._active(conn, owner, leaf):
                 raise DomainError(
                     "Select a hardened leaf with a final-dimensions record."
                 )
@@ -569,7 +581,7 @@ class Service:
     def _reference(self, conn, owner, leaf):
         candidates = rows(
             conn,
-            """SELECT r.*, p.species, p.nickname AS specimen FROM leaflab.leaves r
+            """SELECT r.*, p.species, COALESCE(NULLIF(p.nickname,''),p.species) AS specimen FROM leaflab.leaves r
             JOIN leaflab.plants p ON (p.owner_id,p.id)=(r.owner_id,r.plant_id)
             JOIN leaflab.plants active ON active.owner_id=:o AND active.id=:p
             WHERE r.owner_id=:o AND r.id<>:l AND lower(p.species)=lower(active.species)

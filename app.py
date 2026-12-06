@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from datetime import UTC, datetime
 from datetime import date as calendar_date
 from pathlib import Path
@@ -182,7 +183,27 @@ def server(input, output, session):
     @reactive.calc
     def plants():
         revision.get()
-        return service.list_plants(identity.owner())
+        records = service.list_plants(identity.owner())
+        names = [
+            row["nickname"].strip() or species_name(row["species"]) for row in records
+        ]
+        counts = Counter(name.casefold() for name in names)
+        return [
+            dict(
+                row,
+                display_name=f"{name} · {label_code('PLT', row['id'])[-5:]}"
+                if counts[name.casefold()] > 1
+                else name,
+            )
+            for row, name in zip(records, names, strict=True)
+        ]
+
+    @reactive.calc
+    def plant_labels():
+        return {row["id"]: row["display_name"] for row in plants()}
+
+    def leaf_label(leaf):
+        return f"{plant_labels()[leaf['plant_id']]} · Leaf {leaf['number']}"
 
     @reactive.calc
     def collection_index():
@@ -191,6 +212,14 @@ def server(input, output, session):
 
     def today():
         return datetime.now(UTC).astimezone(ZoneInfo(zone())).date()
+
+    def journal_date(value):
+        if not value.strip():
+            return None
+        civil = calendar_date.fromisoformat(value.strip())
+        if civil > today():
+            raise DomainError("Enter a date at or before today.")
+        return local_time(f"{civil.isoformat()}T00:00", zone(), 0)
 
     @reactive.calc
     def selected_plant():
@@ -333,7 +362,7 @@ def server(input, output, session):
                 value=species_name(plant["species"]).casefold(),
             ),
             ui.span("/", aria_hidden="true"),
-            route_button(plant["nickname"], "plant", value=str(plant["id"])),
+            route_button(plant["display_name"], "plant", value=str(plant["id"])),
             ui.span("/", aria_hidden="true") if leaf else None,
             ui.span(f"Leaf {leaf['number']}", aria_current="page") if leaf else None,
             aria_label="Journal location",
@@ -638,23 +667,56 @@ def server(input, output, session):
                     else None,
                     ui.tags.details(
                         ui.tags.summary("Start a leaf"),
-                        ui.p(
-                            "Day 0 is when the blade fully clears the cataphyll opening. "
-                            "Measure blade base to tip, excluding the petiole, without unrolling it."
-                        ),
-                        datetime_field("emergence_time", "Emergence date and time"),
                         ui.input_select(
-                            "emergence_precision",
-                            "Time precision",
-                            ["exact", "approximate", "date only"],
+                            "leaf_entry_mode",
+                            "How are you starting this record?",
+                            {
+                                "emergence": "At emergence",
+                                "estimated": "Already expanding · estimated emergence",
+                                "unknown": "Already expanding · unknown emergence",
+                            },
                         ),
-                        ui.input_select(
-                            "new_leaf_status",
-                            "Initial stage",
-                            ["expanding", "pre_emergence"],
+                        ui.panel_conditional(
+                            "input.leaf_entry_mode === 'emergence'",
+                            ui.p(
+                                "Day 0 is when the blade fully clears the cataphyll opening. "
+                                "Measure blade base to tip, excluding the petiole, without unrolling it."
+                            ),
+                            datetime_field("emergence_time", "Emergence date and time"),
+                            ui.input_select(
+                                "emergence_precision",
+                                "Time precision",
+                                ["exact", "approximate", "date only"],
+                            ),
+                            ui.input_select(
+                                "new_leaf_status",
+                                "Initial stage",
+                                ["expanding", "pre_emergence"],
+                            ),
+                            ui.input_text("initial", "Emergence length"),
+                            ui.input_text(
+                                "initial_width", "Emergence width (optional)"
+                            ),
                         ),
-                        ui.input_text("initial", "Emergence length"),
-                        ui.input_text("initial_width", "Emergence width (optional)"),
+                        ui.panel_conditional(
+                            "input.leaf_entry_mode === 'estimated'",
+                            ui.input_text(
+                                "estimated_emergence",
+                                "Estimated emergence date (YYYY-MM-DD)",
+                            ),
+                        ),
+                        ui.panel_conditional(
+                            "input.leaf_entry_mode === 'estimated' || input.leaf_entry_mode === 'unknown'",
+                            ui.p(
+                                "These dimensions are saved as a measurement taken now."
+                            ),
+                            ui.input_text(
+                                "current_start_length", "Current blade length"
+                            ),
+                            ui.input_text(
+                                "current_start_width", "Current blade width (optional)"
+                            ),
+                        ),
                         ui.input_select(
                             "initial_unit", "Emergence measurement unit", ["in", "cm"]
                         ),
@@ -670,17 +732,27 @@ def server(input, output, session):
                     ),
                     ui.tags.details(
                         ui.tags.summary("Log a hardened leaf"),
-                        ui.input_text("historical_length", "Final blade length"),
-                        ui.input_text(
-                            "historical_width", "Final blade width (optional)"
+                        ui.input_checkbox("historical_removed", "Leaf was removed"),
+                        ui.panel_conditional(
+                            "input.historical_removed",
+                            ui.p(
+                                "Save a cut-off leaf in the sequence without recording dimensions."
+                            ),
                         ),
-                        ui.input_select(
-                            "historical_unit", "Dimension unit", ["in", "cm"]
-                        ),
-                        ui.input_select(
-                            "historical_quality",
-                            "Dimension quality",
-                            {"observed": "Measured", "approximate": "Approximate"},
+                        ui.panel_conditional(
+                            "!input.historical_removed",
+                            ui.input_text("historical_length", "Final blade length"),
+                            ui.input_text(
+                                "historical_width", "Final blade width (optional)"
+                            ),
+                            ui.input_select(
+                                "historical_unit", "Dimension unit", ["in", "cm"]
+                            ),
+                            ui.input_select(
+                                "historical_quality",
+                                "Dimension quality",
+                                {"observed": "Measured", "approximate": "Approximate"},
+                            ),
                         ),
                         ui.tags.details(
                             ui.tags.summary("Add known dates or notes"),
@@ -710,7 +782,7 @@ def server(input, output, session):
                         ui.input_text(
                             "nickname",
                             "Nickname",
-                            placeholder="Optional · a name is generated if blank",
+                            placeholder="Optional",
                         ),
                         ui.output_ui("setup_pot_form"),
                         ui.input_text("common_name", "Common name"),
@@ -952,7 +1024,7 @@ def server(input, output, session):
         if not signed_in() or not config.auth_url:
             return
         options = {"": "Choose a plant"}
-        options.update({str(row["id"]): row["nickname"] for row in plants()})
+        options.update({str(key): label for key, label in plant_labels().items()})
         plant_context = selected_plant()
         with reactive.isolate():
             current = input.photo_plant() if "photo_plant" in input else ""
@@ -1003,7 +1075,7 @@ def server(input, output, session):
             ui.div(
                 *(
                     ui.tags.figure(
-                        photo_image(item, f"Photo of {plant['nickname']}"),
+                        photo_image(item, f"Photo of {plant['display_name']}"),
                         ui.tags.figcaption(
                             item["caption"] or date(item["created_at"], zone())
                         ),
@@ -1079,9 +1151,7 @@ def server(input, output, session):
                 *(
                     ui.div(
                         ui.div(
-                            ui.tags.strong(
-                                f"{item['nickname']} · Leaf {item['number']}"
-                            ),
+                            ui.tags.strong(leaf_label(item)),
                             ui.p(
                                 f"Last reading {fmt(item['last_length'], ' in')}"
                                 + (
@@ -1128,10 +1198,7 @@ def server(input, output, session):
         if not signed_in():
             return
         items = owned_leaves()
-        choices = {
-            str(item["id"]): f"{item['nickname']} · Leaf {item['number']}"
-            for item in items
-        }
+        choices = {str(item["id"]): leaf_label(item) for item in items}
         keys = list(choices)
         for name, default in (
             ("compare_a", keys[-1] if keys else ""),
@@ -1154,7 +1221,7 @@ def server(input, output, session):
         selected = dict.fromkeys((input.compare_a(), input.compare_b()))
         return tuple(
             (
-                f"{items[key]['nickname']} · Leaf {items[key]['number']}",
+                leaf_label(items[key]),
                 items[key],
                 service.get_active_measurements(owner, key),
             )
@@ -1464,7 +1531,7 @@ def server(input, output, session):
                 )
             return ui.h1("Collection")
         return ui.TagList(
-            ui.h1(plant["nickname"]),
+            ui.h1(plant["display_name"]),
             ui.p(ui.tags.em(plant["species"]), class_="plant-species"),
         )
 
@@ -1485,7 +1552,7 @@ def server(input, output, session):
                 occupants = [
                     row for row in plants() if occupancy.get(row["id"]) == pot["id"]
                 ]
-                names = " · ".join(row["nickname"] for row in occupants)
+                names = " · ".join(row["display_name"] for row in occupants)
                 taxa = list(
                     dict.fromkeys(species_name(row["species"]) for row in occupants)
                 )
@@ -1527,7 +1594,7 @@ def server(input, output, session):
                     ui.div(
                         *(
                             route_button(
-                                f"{row['nickname']} · {label_code('PLT', row['id'])[-5:]}",
+                                row["display_name"],
                                 "plant",
                                 value=str(row["id"]),
                             )
@@ -1692,7 +1759,7 @@ def server(input, output, session):
                     species_name(plant["species"]),
                     plant["common_name"],
                     [
-                        plant["nickname"],
+                        plant["display_name"],
                         plant["cultivar"],
                         plant["variegation"],
                         f"Acquired {measured_on:%b %d, %Y}" if measured_on else None,
@@ -1711,7 +1778,9 @@ def server(input, output, session):
                         )
                         if provenance
                         else None,
-                        f"Parent {source_plant['nickname']}" if source_plant else None,
+                        f"Parent {source_plant['display_name']}"
+                        if source_plant
+                        else None,
                     ],
                 ),
                 ui.tags.details(
@@ -1722,7 +1791,7 @@ def server(input, output, session):
                         value=species_name(plant["species"]),
                     ),
                     ui.input_text(
-                        "edit_nickname", "Plant label", value=plant["nickname"]
+                        "edit_nickname", "Nickname (optional)", value=plant["nickname"]
                     ),
                     ui.input_text(
                         "edit_common", "Common name", value=plant["common_name"] or ""
@@ -1844,21 +1913,12 @@ def server(input, output, session):
             readings_by_plant.setdefault(reading["plant_id"], []).append(reading)
 
         def specimen_cards(specimens):
-            counts = {}
-            for item in specimens:
-                key = item["nickname"].casefold()
-                counts[key] = counts.get(key, 0) + 1
             cards = []
             for item in specimens:
                 key = item["id"]
                 plant_leaves = by_plant.get(key, [])
                 plant_pot = pot_map.get(occupancy.get(key))
-                short_id = label_code("PLT", key)[-5:]
-                card_name = (
-                    f"{item['nickname']} · {short_id}"
-                    if counts[item["nickname"].casefold()] > 1
-                    else item["nickname"]
-                )
+                card_name = item["display_name"]
                 blade_observations = readings_by_plant.get(key, [])
                 active_dashboards = {
                     row["number"]: service.get_dashboard(owner, row["id"])
@@ -1891,7 +1951,8 @@ def server(input, output, session):
                             ),
                             ui.div(
                                 photo_image(
-                                    covers[key], f"Latest photo of {item['nickname']}"
+                                    covers[key],
+                                    f"Latest photo of {item['display_name']}",
                                 )
                                 if key in covers
                                 else None,
@@ -2030,25 +2091,52 @@ def server(input, output, session):
     @reactive.event(input.start_leaf)
     def add_leaf():
         def operation(owner):
-            emergence = (
-                local_time(input.emergence_time(), zone())
-                if input.emergence_time()
-                else None
-            )
+            mode = input.leaf_entry_mode()
+            if mode == "emergence":
+                emergence = (
+                    local_time(input.emergence_time(), zone())
+                    if input.emergence_time()
+                    else None
+                )
+                initial, width = input.initial(), input.initial_width()
+                observed_at = None
+                precision, status = input.emergence_precision(), input.new_leaf_status()
+            else:
+                emergence = (
+                    journal_date(input.estimated_emergence())
+                    if mode == "estimated"
+                    else None
+                )
+                if mode == "estimated" and emergence is None:
+                    raise DomainError(
+                        "Enter an estimated date or choose unknown emergence."
+                    )
+                initial, width = (
+                    input.current_start_length(),
+                    input.current_start_width(),
+                )
+                if not initial.strip():
+                    raise DomainError("Enter the current blade length.")
+                observed_at = datetime.now(UTC)
+                precision, status = (
+                    "approximate" if emergence else "exact",
+                    "expanding",
+                )
             row = service.start_leaf(
                 owner,
                 selected_plant(),
                 emergence=emergence,
-                initial=input.initial(),
-                initial_width=input.initial_width(),
+                initial=initial,
+                initial_observed_at=observed_at,
+                initial_width=width,
                 initial_unit=input.initial_unit(),
-                precision=input.emergence_precision(),
-                status=input.new_leaf_status(),
+                precision=precision,
+                status=status,
                 notes=input.leaf_notes(),
                 override=input.simultaneous(),
             )
             leaf_choice.set(str(row["id"]))
-            if input.initial():
+            if initial:
                 try:
                     service.run_forecast(
                         owner,
@@ -2069,24 +2157,17 @@ def server(input, output, session):
     @reactive.event(input.save_hardened_leaf)
     async def save_hardened_leaf():
         def operation(owner):
-            def known_date(value):
-                if not value.strip():
-                    return None
-                civil = calendar_date.fromisoformat(value.strip())
-                if civil > today():
-                    raise DomainError("Enter a date at or before today.")
-                # Date-only records use the first local instant of the day.
-                return local_time(f"{civil.isoformat()}T00:00", zone(), 0)
-
             target_plant = selected_plant()
+            removed = input.historical_removed()
             values = dict(
-                length=input.historical_length(),
-                width=input.historical_width(),
+                cut_off=removed,
+                length=None if removed else input.historical_length(),
+                width=None if removed else input.historical_width(),
                 unit=input.historical_unit(),
                 quality=input.historical_quality(),
-                emergence=known_date(input.historical_emergence()),
-                stable_at=known_date(input.historical_stable()),
-                hardened_at=known_date(input.historical_hardened()),
+                emergence=journal_date(input.historical_emergence()),
+                stable_at=journal_date(input.historical_stable()),
+                hardened_at=journal_date(input.historical_hardened()),
                 notes=input.historical_notes(),
             )
             fingerprint = (target_plant, input.historical_form(), *values.values())
@@ -2099,7 +2180,13 @@ def server(input, output, session):
             )
             leaf_choice.set(str(row["id"]))
 
-        if action(operation, "Hardened leaf saved."):
+        notice = (
+            "Removed leaf saved."
+            if input.historical_removed()
+            else "Hardened leaf saved."
+        )
+        if action(operation, notice):
+            ui.update_checkbox("historical_removed", value=False)
             for name in ("length", "width", "emergence", "stable", "hardened"):
                 ui.update_text(f"historical_{name}", value="")
             ui.update_text_area("historical_notes", value="")
@@ -2599,8 +2686,8 @@ def server(input, output, session):
         leaf = data["leaf"]
         if (
             leaf["status"] == "hardened"
-            and leaf["final"] is not None
             and not data["actual"]
+            and not data["damaged_measurements"]
             and not data["current"]
         ):
             return ui.div(
@@ -2631,7 +2718,9 @@ def server(input, output, session):
                         class_="forecast",
                     ),
                     class_="headlines",
-                ),
+                )
+                if leaf["final"] is not None
+                else ui.p("No dimensions recorded."),
                 ui.p(f"Hardened {date(leaf['hardened_at'], zone(), 'date only')}")
                 if leaf["hardened_at"]
                 else None,
@@ -2641,7 +2730,7 @@ def server(input, output, session):
                     ui.input_text(
                         "edit_historical_length",
                         "Final blade length",
-                        value=str(leaf["final"]),
+                        value=str(leaf["final"] or ""),
                     ),
                     ui.input_text(
                         "edit_historical_width",
@@ -2662,7 +2751,9 @@ def server(input, output, session):
                         "Save final dimensions",
                         class_="primary",
                     ),
-                ),
+                )
+                if not leaf["cut_off"] or leaf["final"] is not None
+                else None,
                 cut_off_control(leaf),
                 class_="historical-leaf-dashboard",
             ), None
@@ -2759,7 +2850,7 @@ def server(input, output, session):
                 ui.div(
                     ui.h1("Growth dashboard"),
                     ui.p(
-                        specimen["nickname"],
+                        specimen["display_name"],
                         " · ",
                         ui.tags.em(specimen["species"]),
                         class_="specimen-context",
@@ -2809,7 +2900,15 @@ def server(input, output, session):
                     ui.p("Tip damage")
                     if remaining
                     else ui.p(
-                        f"Day {latest['day']:.3f} · {data['actual'][-1]['precision']}"
+                        f"Day {latest['day']:.3f}"
+                        + (
+                            " since first measurement"
+                            if not leaf["emergence"]
+                            else " since estimated emergence"
+                            if leaf["precision"] == "approximate"
+                            else ""
+                        )
+                        + f" · {data['actual'][-1]['precision']}"
                     )
                     if latest
                     else None,

@@ -475,7 +475,7 @@ function initialize(editor) {
       suggestedCounts = fenestrationSuggestion(mask, canvas.width, canvas.height, attachment, tip);
       if (suggestedCounts) {
         const {left, right, uncertain} = suggestedCounts;
-        hint.textContent = `Trace suggests ${left} left and ${right} right. Review against your photo before saving.`;
+        hint.textContent = `Trace suggests ${left} left and ${right} right inner fenestrations. Review against your photo before saving.`;
         if (uncertain) hint.textContent += ` Check ${uncertain} near the midrib and assign by hand.`;
         suggestion.hidden = false;
       }

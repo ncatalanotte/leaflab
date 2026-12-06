@@ -174,22 +174,29 @@ def blade_shape_picker(input_id, selected="standard"):
     )
 
 
+LEAF_OPENING_FIELDS = {
+    "fenestrations_left": "Left inner fenestrations",
+    "fenestrations_right": "Right inner fenestrations",
+    "edge_splits_left": "Left edge splits",
+    "edge_splits_right": "Right edge splits",
+}
+
+
 def fenestration_fields(prefix, leaf=None):
     leaf = leaf or {}
     return ui.TagList(
         ui.p(
-            "With the attachment at the top and tip pointing down, count enclosed holes "
-            "on each side. Leave unknown counts blank. Enter 0 for a side with no holes."
+            "Orient the blade with the attachment at the top and tip pointing down. "
+            "Inner fenestrations are enclosed holes. Edge splits open to the margin. "
+            "Enter 0 when there are none, or leave the count blank if unknown."
         ),
         *(
             ui.input_text(
-                f"{prefix}_fenestrations_{side}",
-                f"{side.title()} fenestrations",
-                value=""
-                if (value := leaf.get(f"fenestrations_{side}")) is None
-                else str(value),
+                f"{prefix}_{key}",
+                label,
+                value="" if (value := leaf.get(key)) is None else str(value),
             )
-            for side in ("left", "right")
+            for key, label in LEAF_OPENING_FIELDS.items()
         ),
     )
 
@@ -1613,9 +1620,9 @@ def server(input, output, session):
                 for style in PAINT_LAYERS.values()
                 if variegation and style in variegation
             ]
-            left, right = (
-                leaf[k] if leaf[k] is not None else "—"
-                for k in ("fenestrations_left", "fenestrations_right")
+            left, right, edge_left, edge_right = (
+                leaf[key] if leaf[key] is not None else "—"
+                for key in LEAF_OPENING_FIELDS
             )
             return ui.tags.li(
                 route_button(
@@ -1623,7 +1630,7 @@ def server(input, output, session):
                 ),
                 ui.div(
                     f"{fmt(length, ' in')} × {fmt(width, ' in')} · "
-                    f"Fenestrations L {left} / R {right}",
+                    f"Inner fenestrations L {left} / R {right} · Edge splits L {edge_left} / R {edge_right}",
                 ),
                 ui.div("Painted variegation · " + " and ".join(styles))
                 if styles
@@ -2838,8 +2845,7 @@ def server(input, output, session):
                 status=status,
                 blade_shape=outline,
                 blade_trace=trace,
-                fenestrations_left=input.new_fenestrations_left(),
-                fenestrations_right=input.new_fenestrations_right(),
+                **{key: input[f"new_{key}"]() for key in LEAF_OPENING_FIELDS},
                 notes=input.leaf_notes(),
                 override=input.simultaneous(),
             )
@@ -2861,8 +2867,8 @@ def server(input, output, session):
             "Leaf started. If the forecast is unavailable, retry from Dashboard.",
         ):
             ui.update_select("new_leaf_outline", selected="inherit")
-            ui.update_text("new_fenestrations_left", value="")
-            ui.update_text("new_fenestrations_right", value="")
+            for key in LEAF_OPENING_FIELDS:
+                ui.update_text(f"new_{key}", value="")
             await session.send_custom_message("leaflab.closeLeafForm", {})
 
     @reactive.effect
@@ -2884,8 +2890,7 @@ def server(input, output, session):
                 stable_at=journal_date(input.historical_stable()),
                 hardened_at=journal_date(input.historical_hardened()),
                 notes=input.historical_notes(),
-                fenestrations_left=input.historical_fenestrations_left(),
-                fenestrations_right=input.historical_fenestrations_right(),
+                **{key: input[f"historical_{key}"]() for key in LEAF_OPENING_FIELDS},
             )
             fingerprint = (target_plant, input.historical_form(), *values.values())
             previous, request_id = historical_request.get()
@@ -2911,8 +2916,7 @@ def server(input, output, session):
                 "emergence",
                 "stable",
                 "hardened",
-                "fenestrations_left",
-                "fenestrations_right",
+                *LEAF_OPENING_FIELDS,
             ):
                 ui.update_text(f"historical_{name}", value="")
             ui.update_text_area("historical_notes", value="")
@@ -3542,6 +3546,8 @@ def server(input, output, session):
                 selected_leaf(),
                 left=input.edit_fenestrations_left(),
                 right=input.edit_fenestrations_right(),
+                edge_left=input.edit_edge_splits_left(),
+                edge_right=input.edit_edge_splits_right(),
             ),
             "Fenestration counts saved.",
         )
@@ -3628,12 +3634,13 @@ def server(input, output, session):
         )
 
     def fenestration_control(leaf):
-        left, right = (
-            leaf[key] if leaf[key] is not None else "—"
-            for key in ("fenestrations_left", "fenestrations_right")
+        left, right, edge_left, edge_right = (
+            leaf[key] if leaf[key] is not None else "—" for key in LEAF_OPENING_FIELDS
         )
         return ui.tags.details(
-            ui.tags.summary(f"Fenestration counts · Left {left} · Right {right}"),
+            ui.tags.summary(
+                f"Fenestration counts · Inner L {left} / R {right} · Edge L {edge_left} / R {edge_right}"
+            ),
             fenestration_fields("edit", leaf),
             ui.input_action_button("save_fenestration_counts", "Save counts"),
         )

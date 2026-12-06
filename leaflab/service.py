@@ -274,15 +274,20 @@ class Service:
                     dict(value=json_data(updated), o=owner.id, l=leaf),
                 )
 
-    def set_leaf_fenestrations(self, owner, leaf, *, left, right):
+    def set_leaf_fenestrations(
+        self, owner, leaf, *, left, right, edge_left=None, edge_right=None
+    ):
         with transaction(self.engine, owner) as conn:
             item = one(
                 conn,
                 """UPDATE leaflab.leaves
-                SET fenestrations_left=:left, fenestrations_right=:right
+                SET fenestrations_left=:left, fenestrations_right=:right,
+                    edge_splits_left=:edge_left, edge_splits_right=:edge_right
                 WHERE owner_id=:o AND id=:l RETURNING *""",
                 left=fenestration_count(left),
                 right=fenestration_count(right),
+                edge_left=fenestration_count(edge_left),
+                edge_right=fenestration_count(edge_right),
                 o=owner.id,
                 l=leaf,
             )
@@ -306,6 +311,8 @@ class Service:
         request_id=None,
         fenestrations_left=None,
         fenestrations_right=None,
+        edge_splits_left=None,
+        edge_splits_right=None,
         **fields,
     ):
         with transaction(self.engine, owner) as conn:
@@ -358,6 +365,8 @@ class Service:
                 medium=parent["medium"],
                 fenestrations_left=fenestration_count(fenestrations_left),
                 fenestrations_right=fenestration_count(fenestrations_right),
+                edge_splits_left=fenestration_count(edge_splits_left),
+                edge_splits_right=fenestration_count(edge_splits_right),
                 **ids,
                 **fields,
             )
@@ -423,6 +432,8 @@ class Service:
         blade_trace=None,
         fenestrations_left=None,
         fenestrations_right=None,
+        edge_splits_left=None,
+        edge_splits_right=None,
     ):
         if not cut_off and quality not in {"observed", "approximate"}:
             raise DomainError("Choose the quality of the final dimensions.")
@@ -451,6 +462,8 @@ class Service:
             blade_trace=blade_trace,
             fenestrations_left=fenestrations_left,
             fenestrations_right=fenestrations_right,
+            edge_splits_left=edge_splits_left,
+            edge_splits_right=edge_splits_right,
             reference_eligible=False,
             eligibility_reason="Removed leaf without dimensions."
             if cut_off
@@ -1396,9 +1409,7 @@ def fenestration_count(value):
         return None
     digits = str(value).strip()
     if not digits.isascii() or not digits.isdecimal() or len(digits) > 4:
-        raise DomainError(
-            "Enter a whole fenestration count from 0 to 9999, or leave it blank."
-        )
+        raise DomainError("Enter a whole count from 0 to 9999, or leave it blank.")
     return int(digits)
 
 

@@ -95,6 +95,8 @@ def restore_export(engine, owner, exported):
                                 "outline_override",
                                 "fenestrations_left",
                                 "fenestrations_right",
+                                "edge_splits_left",
+                                "edge_splits_right",
                             )
                         )
                         | record

@@ -616,7 +616,9 @@ def test_paint_variegated_monstera_trace(page):
     page.get_by_role("button", name="Use suggested counts").click()
     expect(page.locator("#new_fenestrations_left")).to_have_value("1")
     expect(page.locator("#new_fenestrations_right")).to_have_value("2")
-    page.locator("#new_fenestrations_left").fill("0")
+    new_form.get_by_label("Left inner fenestrations").fill("0")
+    new_form.get_by_label("Left edge splits").fill("3")
+    new_form.get_by_label("Right edge splits").fill("0")
     size.fill("10")
     new_form.get_by_label("Variegation color").select_option("#f4d77f")
     brushes = new_form.get_by_label("Variegation brush")
@@ -652,14 +654,18 @@ def test_paint_variegated_monstera_trace(page):
     expect(card.locator('path[data-variegation="speckled_75"]')).to_be_visible()
     card.get_by_role("button", name="Open Leaf 1, photo outline", exact=True).click()
     counts = page.locator("summary").get_by_text(
-        "Fenestration counts · Left 0 · Right 2", exact=True
+        "Fenestration counts · Inner L 0 / R 2 · Edge L 3 / R 0", exact=True
     )
     counts.click()
+    expect(page.locator("#edit_edge_splits_left")).to_have_value("3")
+    expect(page.locator("#edit_edge_splits_right")).to_have_value("0")
     page.locator("#edit_fenestrations_right").fill("")
     page.get_by_role("button", name="Save counts").click()
     expect(page.locator("#notice")).to_have_text("Fenestration counts saved.")
     expect(
-        page.get_by_text("Fenestration counts · Left 0 · Right —", exact=True)
+        page.get_by_text(
+            "Fenestration counts · Inner L 0 / R — · Edge L 3 / R 0", exact=True
+        )
     ).to_be_visible()
 
     page.get_by_text("Edit traced variegation", exact=True).click()

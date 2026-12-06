@@ -33,8 +33,12 @@ def test_mobile_journal(page):
     page.set_viewport_size({"width": 390, "height": 844})
     errors = []
     page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
+    page.emulate_media(color_scheme="dark")
     page.goto(url)
     expect(page.get_by_role("heading", name="Your growing records")).to_be_visible()
+    expect(page.locator("body")).to_have_css("background-color", "rgb(20, 31, 25)")
+    page.emulate_media(color_scheme="light")
+    expect(page.locator("body")).to_have_css("background-color", "rgb(244, 245, 239)")
     expect(page.locator("#header_tools summary")).to_have_count(0)
     page.get_by_label("Email").fill("213be940-e02a-4cad-89ab-8e34a25321b4")
     page.get_by_label("Password").fill("leaflab-test")
@@ -101,6 +105,17 @@ def test_mobile_journal(page):
     ).to_be_visible()
     expect(page.locator(".current-reading .forecast-value")).to_have_text("4.12 in")
     expect(page.locator("#trajectory.js-plotly-plot")).to_be_visible()
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_function(
+        "document.querySelector('#trajectory')._fullLayout?.paper_bgcolor === '#202e26'"
+    )
+    expect(page.locator(".current-reading")).to_have_css(
+        "background-color", "rgb(37, 71, 55)"
+    )
+    page.emulate_media(color_scheme="light")
+    page.wait_for_function(
+        "document.querySelector('#trajectory')._fullLayout?.paper_bgcolor === '#fffefa'"
+    )
     expect(page.locator("#width_growth.js-plotly-plot")).to_be_visible()
     expect(page.locator("#width_summary")).to_contain_text("2.12 in")
     open_details(page, "Observation log")

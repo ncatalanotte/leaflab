@@ -735,3 +735,56 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .leaf-outline-editor canvas { display: block; max-width: 100%; height: auto; touch-action: none; cursor: crosshair; margin-block: .5rem; }
 .leaf-outline-editor canvas[hidden] { display: none; }
 .leaf-outline-editor input[type=range] { display: block; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #e5ede2;
+    --muted: #aab9ac;
+    --forest: #9ad0ad;
+    --forest-dark: #b1dbbf;
+    --line: #3b5044;
+    --paper: #202e26;
+    --background: #141f19;
+    --wash: #2a3b30;
+    --shadow: 0 2px 3px #0004, 0 12px 28px #0003;
+  }
+
+  body {
+    --bs-body-color: var(--ink);
+    --bs-body-bg: var(--paper);
+    --bs-emphasis-color: var(--ink);
+    --bs-secondary-color: var(--muted);
+    --bs-secondary-bg: var(--wash);
+    --bs-border-color: var(--line);
+    --bs-link-color: var(--forest);
+    --bs-code-color: #e7b6d0;
+  }
+
+  .masthead { background: #102a20; }
+  .header-menu > summary:hover,.header-menu[open] > summary { background: #294e3c; }
+  .form-control,.form-select,.form-control:focus,.form-select:focus {
+    color: var(--ink);
+    background-color: #18251e;
+    border-color: var(--line);
+  }
+  .form-select {
+    --bs-form-select-bg-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23b1dbbf' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  .form-control:focus,.form-select:focus { border-color: var(--forest); }
+  .form-check-input:checked,.btn.primary {
+    color: #f4fbf6;
+    background-color: #32674e;
+    border-color: #54896b;
+  }
+  .btn.primary:hover { background-color: #3d795b; }
+  .btn,.phase-label { border-color: var(--line); }
+  .current-reading,#notice:not(:empty) { background: #254737; border-color: #456958; }
+  .metrics div,.journal-table th,.journal-table tr:nth-child(even) td { background: var(--wash); }
+  .plate-final { fill: #385a46; }
+  .plate-latest,.plate-approximate { fill: #293d30; }
+  .plate-growing-row { fill: #2d4436; }
+  .plate-cut-off-row { fill: #504020; stroke: #d7aa55; }
+  .plate-cut-off-label,.leaf-cut-off { color: #f4d48b; fill: #f4d48b; }
+  .leaf-cut-off { background: #504020; }
+}

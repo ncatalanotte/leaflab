@@ -10,6 +10,15 @@
     if (video) video.hidden = true;
   }
 
+  function setPanel(open) {
+    const panel = document.getElementById("label-scanner");
+    if (!panel || panel.hidden === !open) return;
+    if (!open) stop();
+    panel.hidden = !open;
+    document.getElementById("collection_scan")?.setAttribute("aria-expanded", String(open));
+    if (open) panel.querySelector("[data-label-camera]").focus();
+  }
+
   function draw(node) {
     JsBarcode(node, node.dataset.barcode, {
       format: "CODE128", displayValue: false, width: 2, height: 48, margin: 20
@@ -41,6 +50,20 @@
   }
 
   document.addEventListener("click", async event => {
+    const toggle = event.target.closest("#collection_scan");
+    if (toggle) {
+      const open = toggle.getAttribute("aria-expanded") === "false";
+      if (open) {
+        const add = document.getElementById("collection_add");
+        if (add) add.open = false;
+      }
+      setPanel(open);
+      return;
+    }
+    if (event.target.closest("[data-journal-route], [data-collection-form], [data-log-leaf], #logout, #collection_add > summary")) {
+      setPanel(false);
+    }
+
     const button = event.target.closest("[data-print-label], [data-label-camera], [data-label-stop]");
     if (!button) return;
     if ("printLabel" in button.dataset) {
@@ -81,10 +104,14 @@
     }
   });
 
-  document.addEventListener("toggle", event => {
-    if (event.target.id === "label-scanner" && !event.target.open) stop();
-  }, true);
-  document.addEventListener("hide.bs.tab", stop);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && event.target.closest("#label-scanner, #collection_scan")) {
+      setPanel(false);
+      document.getElementById("collection_scan")?.focus();
+    }
+  });
+  Shiny.addCustomMessageHandler("leaflab.closeScanner", _message => setPanel(false));
+  document.addEventListener("hide.bs.tab", () => setPanel(false));
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
   window.addEventListener("pagehide", stop);
   const render = () => {

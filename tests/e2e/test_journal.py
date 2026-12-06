@@ -42,6 +42,11 @@ def test_mobile_journal(page):
     expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
     expect(page.locator("#plant_select, #leaf_select")).to_have_count(0)
     expect(page.get_by_role("tab")).to_have_count(0)
+    expect(
+        page.locator(".collection-heading-actions").get_by_role("button", name="Scan")
+    ).to_be_visible()
+    expect(page.locator("#label-scanner")).to_be_hidden()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     expect(page.locator("#journal_context")).to_be_hidden()
     assert page.locator(".collection-heading").evaluate("""heading =>
         heading.getBoundingClientRect().top -
@@ -339,6 +344,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     page.get_by_label("Common name", exact=True).fill("Giant taro")
     page.get_by_label("Nickname", exact=True).fill(name)
     page.get_by_label("Pot", exact=True).select_option("new")
+    page.get_by_label("Variegation", exact=True).select_option("None observed")
     page.get_by_label("Pot label", exact=True).fill("Test shared pot")
     page.get_by_label("Pot diameter", exact=True).fill("6")
     page.get_by_role("button", name="Add plant", exact=True).click()
@@ -347,6 +353,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     label = page.locator(".print-label")
     expect(label.locator("strong")).to_have_text("Alocasia macrorrhizos")
     expect(label.locator("em")).to_have_text("Giant taro")
+    expect(label.get_by_text("None observed", exact=True)).to_have_count(0)
     expect(label.locator("svg rect").first).to_be_attached()
     code = label.locator(".label-code").inner_text()
     assert (
@@ -359,11 +366,28 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
         == code
     )
     page.get_by_role("button", name="All plants", exact=True).click()
-    page.get_by_text("Scan label", exact=True).click()
+    scan = page.get_by_role("button", name="Scan", exact=True)
+    expect(scan).to_have_attribute("aria-expanded", "false")
+    scan.click()
+    expect(scan).to_have_attribute("aria-expanded", "true")
+    page.evaluate("""() => {
+        window.scannerStops = 0;
+        ZXingBrowser.BrowserMultiFormatOneDReader.prototype.decodeFromVideoDevice = async () => ({
+            stop: () => window.scannerStops++
+        });
+    }""")
+    page.get_by_role("button", name="Use camera").click()
+    expect(page.locator("#label-video")).to_be_visible()
+    page.get_by_role("button", name="Use camera").press("Escape")
+    expect(scan).to_be_focused()
+    expect(page.locator("#label-scanner")).to_be_hidden()
+    assert page.evaluate("window.scannerStops") == 1
+    scan.click()
     page.get_by_label("Printed label ID").fill(code)
     page.get_by_role("button", name="Open label", exact=True).click()
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
     expect(page.locator(".label-code")).to_have_text(code)
+    expect(scan).to_have_attribute("aria-expanded", "false")
     page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Propagation", exact=True).click()
     page.get_by_text("Start propagation", exact=True).click()
@@ -381,7 +405,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(page.locator("#propagation_view .label-code")).to_contain_text("PRO-")
     page.get_by_role("button", name="LeafLab Collection", exact=True).click()
     expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
-    open_details(page, "Scan label")
+    scan.click()
     page.get_by_label("Printed label ID").fill(code)
     page.get_by_role("button", name="Open label", exact=True).click()
     page.get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True).click()

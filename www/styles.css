@@ -290,6 +290,11 @@ a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visib
 }
 
 .page-heading h1,.collection-heading h1 { margin-bottom: 0.3rem; }
+.collection-heading { flex-wrap: wrap; }
+#collection_title { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+.collection-heading-actions { display: flex; align-items: center; gap: .5rem; margin-inline-start: auto; }
+.scan-button { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
+.scan-button[aria-expanded="true"] { background: var(--wash); }
 .specimen-context { margin: 0; }
 .phase-label {
   color: var(--forest-dark);

@@ -28,6 +28,7 @@ from leaflab.collection_ui import (
     pot_values,
     propagation_panel,
     record_for,
+    scan_button,
     scanner_panel,
 )
 from leaflab.collection_ui import options as record_options
@@ -634,9 +635,14 @@ def server(input, output, session):
                     "Collection",
                     ui.div(
                         ui.output_ui("collection_title"),
-                        ui.output_ui("collection_menu"),
+                        ui.div(
+                            scan_button(),
+                            ui.output_ui("collection_menu"),
+                            class_="collection-heading-actions",
+                        ),
                         class_="collection-heading",
                     ),
+                    scanner_panel(),
                     ui.tags.details(
                         ui.tags.summary("Add a photo"),
                         ui.input_select(
@@ -773,7 +779,6 @@ def server(input, output, session):
                         id="collection_hardened",
                         hidden=True,
                     ),
-                    scanner_panel(),
                     ui.output_ui("collection"),
                     ui.output_ui("active_checklist"),
                     ui.tags.details(
@@ -937,6 +942,7 @@ def server(input, output, session):
     register_records(
         input,
         output,
+        session,
         signed_in,
         identity,
         collection_index,
@@ -1535,6 +1541,10 @@ def server(input, output, session):
             ui.p(ui.tags.em(plant["species"]), class_="plant-species"),
         )
 
+    def observed_variegation(plant):
+        value = plant["variegation"]
+        return value if value not in {"Unknown", "None observed"} else None
+
     @render.ui
     def collection():
         if not signed_in():
@@ -1721,9 +1731,10 @@ def server(input, output, session):
                 None,
             )
             measured_on = plant["acquired"]
+            variegation = observed_variegation(plant)
             return ui.TagList(
                 ui.div(
-                    ui.span(plant["variegation"], class_="phase-label"),
+                    ui.span(variegation, class_="phase-label") if variegation else None,
                     route_button(
                         f"{pot['name']} · {size_text(pot)}", "pot", value=str(pot["id"])
                     )
@@ -1761,7 +1772,7 @@ def server(input, output, session):
                     [
                         plant["display_name"],
                         plant["cultivar"],
-                        plant["variegation"],
+                        variegation,
                         f"Acquired {measured_on:%b %d, %Y}" if measured_on else None,
                         " · ".join(
                             filter(
@@ -1939,13 +1950,16 @@ def server(input, output, session):
                             ),
                             ui.p(
                                 " · ".join(
-                                    [
-                                        item["variegation"],
-                                        plant_pot["name"]
-                                        if plant_pot
-                                        else "No pot assigned",
-                                    ]
-                                    + (["Archived"] if item["archived"] else [])
+                                    filter(
+                                        None,
+                                        (
+                                            observed_variegation(item),
+                                            plant_pot["name"]
+                                            if plant_pot
+                                            else "No pot assigned",
+                                            "Archived" if item["archived"] else None,
+                                        ),
+                                    )
                                 ),
                                 class_="plant-species",
                             ),

@@ -103,9 +103,35 @@ def label_preview(prefix, record, scientific, common, lines):
     )
 
 
+def scan_button():
+    return ui.tags.button(
+        ui.Tag(
+            "svg",
+            {
+                "viewBox": "0 0 24 24",
+                "width": 18,
+                "height": 18,
+                "fill": "none",
+                "stroke": "currentColor",
+                "stroke-width": 1.75,
+                "stroke-linejoin": "round",
+                "aria-hidden": "true",
+                "focusable": "false",
+            },
+            ui.Tag("path", {"d": "M3 6h4l2-3h6l2 3h4v14H3z"}),
+            ui.Tag("circle", {"cx": 12, "cy": 13, "r": 3.5}),
+        ),
+        "Scan",
+        type="button",
+        id="collection_scan",
+        class_="btn scan-button",
+        aria_controls="label-scanner",
+        aria_expanded="false",
+    )
+
+
 def scanner_panel():
-    return ui.tags.details(
-        ui.tags.summary("Scan label"),
+    return ui.tags.section(
         ui.tags.button("Use camera", type="button", class_="btn", data_label_camera=""),
         ui.tags.button("Stop camera", type="button", class_="btn", data_label_stop=""),
         ui.tags.video(id="label-video", playsinline=True, muted=True, hidden=True),
@@ -113,6 +139,9 @@ def scanner_panel():
         ui.input_text("manual_label", "Printed label ID", placeholder="PLT-…"),
         ui.input_action_button("open_label", "Open label"),
         id="label-scanner",
+        class_="panel",
+        aria_label="Barcode scanner",
+        hidden=True,
     )
 
 
@@ -131,6 +160,7 @@ def record_for(items, key):
 def register(
     input,
     output,
+    session,
     signed_in,
     identity,
     index,
@@ -182,7 +212,7 @@ def register(
             class_="pot-setup",
         )
 
-    def resolve(raw):
+    async def resolve(raw):
         match = records.resolve(identity.owner(), raw)
         if not match:
             notice("That label was not found in your collection.")
@@ -214,18 +244,19 @@ def register(
             prop_choice.set(str(row["id"]))
             ui.update_navset("navigation", selected="Propagation")
         notice("Label opened.")
+        await session.send_custom_message("leaflab.closeScanner", {})
 
     @reactive.effect
     @reactive.event(input.camera_label)
-    def scanned():
+    async def scanned():
         if signed_in():
-            resolve(input.camera_label())
+            await resolve(input.camera_label())
 
     @reactive.effect
     @reactive.event(input.open_label)
-    def typed():
+    async def typed():
         if signed_in():
-            resolve(input.manual_label())
+            await resolve(input.manual_label())
 
     @reactive.effect
     @reactive.event(input.save_pot_move)

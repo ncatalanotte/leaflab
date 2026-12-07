@@ -650,6 +650,11 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .label-preview .btn { margin-top: .6rem; }
 .label-sheet-controls { margin-top: .8rem; }
 .label-sheet-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.label-queue-list { display: grid; gap: .45rem; padding-inline-start: 1.5rem; }
+.label-queue-list li { padding: .65rem .75rem; border-bottom: 1px solid var(--line); }
+.label-queue-list li > div { display: inline-grid; gap: .15rem; vertical-align: middle; }
+.label-queue-list code { color: var(--muted); }
+.label-queue-list button { margin-inline-start: .75rem; }
 
 .species-register { margin-block: 1rem; }
 .genus-disclosure { background: var(--paper); }

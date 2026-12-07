@@ -95,13 +95,29 @@
 
   function updateSheetControls() {
     const count = sheetLabels.length;
-    document.querySelectorAll(".label-sheet-controls").forEach(controls => {
-      const status = controls.querySelector("[data-label-sheet-status]");
-      const message = `${count} of ${sheetCapacity} labels`;
+    const message = `${count} of ${sheetCapacity} labels`;
+    document.querySelectorAll("[data-label-sheet-status]").forEach(status => {
       if (status.textContent !== message) status.textContent = message;
-      controls.querySelector("[data-add-label-sheet]").disabled = count >= sheetCapacity;
-      controls.querySelector("[data-print-label-sheet]").disabled = count === 0;
-      controls.querySelector("[data-clear-label-sheet]").disabled = count === 0;
+    });
+    document.querySelectorAll("[data-add-label-sheet]").forEach(button => {
+      button.disabled = count >= sheetCapacity;
+    });
+    document.querySelectorAll("[data-print-label-sheet], [data-clear-label-sheet]").forEach(button => {
+      button.disabled = count === 0;
+    });
+    document.querySelectorAll("[data-label-slot]").forEach(slot => {
+      const label = sheetLabels[Number(slot.dataset.labelSlot)];
+      const scientific = label?.querySelector(".label-scientific")?.textContent;
+      const line = label?.querySelector(".label-line")?.textContent;
+      const name = scientific && line && line !== scientific ? `${scientific} · ${line}` : scientific;
+      const title = slot.querySelector("[data-queue-name]");
+      const code = slot.querySelector("[data-queue-code]");
+      const remove = slot.querySelector("[data-remove-label]");
+      const text = name ?? "Empty slot";
+      const value = label?.querySelector(".label-code")?.textContent ?? "";
+      if (title.textContent !== text) title.textContent = text;
+      if (code.textContent !== value) code.textContent = value;
+      code.hidden = remove.hidden = !label;
     });
   }
 
@@ -137,6 +153,10 @@
   }
 
   document.addEventListener("click", async event => {
+    if (event.target.closest("#logout")) {
+      sheetLabels.length = 0;
+      updateSheetControls();
+    }
     const toggle = event.target.closest("#collection_scan");
     if (toggle) {
       const open = toggle.getAttribute("aria-expanded") === "false";
@@ -152,13 +172,17 @@
       setPanel(false);
     }
 
-    const button = event.target.closest("[data-print-label], [data-add-label-sheet], [data-print-label-sheet], [data-clear-label-sheet], [data-label-camera], [data-label-stop]");
+    const button = event.target.closest("[data-print-label], [data-add-label-sheet], [data-print-label-sheet], [data-clear-label-sheet], [data-remove-label], [data-label-camera], [data-label-stop]");
     if (!button) return;
     if ("printLabelSheet" in button.dataset) {
       if (sheetLabels.length) printLabels(sheetLabels);
     } else if ("clearLabelSheet" in button.dataset) {
       sheetLabels.length = 0;
       updateSheetControls();
+    } else if ("removeLabel" in button.dataset) {
+      sheetLabels.splice(Number(button.dataset.removeLabel), 1);
+      updateSheetControls();
+      document.querySelector("[data-print-label-sheet]")?.focus();
     } else if ("printLabel" in button.dataset || "addLabelSheet" in button.dataset) {
       const preview = button.closest(".label-preview");
       const label = preview.querySelector(".print-label");
@@ -188,6 +212,7 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
   window.addEventListener("pagehide", stop);
   const render = () => {
+    if (!document.getElementById("print-label-queue")) sheetLabels.length = 0;
     updateSheetControls();
     if (scanner && !document.getElementById("label-video")) stop();
     document.querySelectorAll("[data-barcode]:not([data-rendered])").forEach(node => {

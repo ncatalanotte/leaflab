@@ -98,36 +98,83 @@ def label_preview(prefix, record, scientific, common, lines):
             ui.tags.button(
                 "Print label", type="button", class_="btn primary", data_print_label=""
             ),
-            ui.tags.details(
-                ui.tags.summary("4 × 6 label sheet"),
-                ui.p("Four stacked labels per sheet. Each slot is 4 × 1½ in."),
-                ui.p("0 of 4 labels", role="status", data_label_sheet_status=""),
-                ui.div(
-                    ui.tags.button(
-                        "Add to sheet",
-                        type="button",
-                        class_="btn",
-                        data_add_label_sheet="",
-                    ),
-                    ui.tags.button(
-                        "Print sheet",
-                        type="button",
-                        class_="btn primary",
-                        data_print_label_sheet="",
-                        disabled=True,
-                    ),
-                    ui.tags.button(
-                        "Clear sheet",
-                        type="button",
-                        class_="btn",
-                        data_clear_label_sheet="",
-                        disabled=True,
-                    ),
-                    class_="label-sheet-actions",
+            ui.div(
+                ui.tags.button(
+                    "Add to print queue",
+                    type="button",
+                    class_="btn",
+                    data_add_label_sheet="",
                 ),
+                ui.tags.button(
+                    "Open print queue",
+                    type="button",
+                    class_="btn",
+                    data_journal_route="tool",
+                    data_journal_value="Print Labels",
+                ),
+                ui.p("0 of 4 labels", role="status", data_label_sheet_status=""),
                 class_="label-sheet-controls",
             ),
             class_="label-preview",
+        ),
+    )
+
+
+def print_labels_panel():
+    return ui.nav_panel(
+        "Print Labels",
+        ui.h1("Print Labels"),
+        ui.p(
+            "Choose 4 × 6 paper at actual size in the print dialog. Each sheet has four stacked labels."
+        ),
+        ui.tags.section(
+            ui.p("0 of 4 labels", role="status", data_label_sheet_status=""),
+            ui.tags.ol(
+                *(
+                    ui.tags.li(
+                        ui.div(
+                            ui.tags.strong("Empty slot", data_queue_name=""),
+                            ui.tags.code(data_queue_code="", hidden=True),
+                        ),
+                        ui.tags.button(
+                            "Remove",
+                            type="button",
+                            class_="btn",
+                            data_remove_label=str(index),
+                            aria_label=f"Remove label {index + 1}",
+                            hidden=True,
+                        ),
+                        data_label_slot=str(index),
+                    )
+                    for index in range(4)
+                ),
+                class_="label-queue-list",
+            ),
+            ui.div(
+                ui.tags.button(
+                    "Print labels",
+                    type="button",
+                    class_="btn primary",
+                    data_print_label_sheet="",
+                    disabled=True,
+                ),
+                ui.tags.button(
+                    "Clear queue",
+                    type="button",
+                    class_="btn",
+                    data_clear_label_sheet="",
+                    disabled=True,
+                ),
+                ui.tags.button(
+                    "Back to Collection",
+                    type="button",
+                    class_="btn",
+                    data_journal_route="collection",
+                ),
+                class_="label-sheet-actions",
+            ),
+            class_="panel label-sheet-controls",
+            id="print-label-queue",
         ),
     )
 

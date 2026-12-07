@@ -30,6 +30,7 @@ from leaflab.collection_ui import (
     label_preview,
     pot_inputs,
     pot_values,
+    print_labels_panel,
     propagation_panel,
     record_for,
     scan_button,
@@ -662,7 +663,12 @@ def server(input, output, session):
                 selected="Log" if destination == "log_leaf" else "Dashboard",
             )
             return
-        elif destination == "tool" and value in ("Compare", "Field Lab", "Settings"):
+        elif destination == "tool" and value in (
+            "Compare",
+            "Field Lab",
+            "Settings",
+            "Print Labels",
+        ):
             ui.update_navset("navigation", selected=value)
             return
         elif destination == "history" and selected_leaf():
@@ -702,6 +708,9 @@ def server(input, output, session):
                 route_button("Field Lab", "tool", value="Field Lab", class_="btn"),
                 route_button("Propagation", "propagation", class_="btn"),
                 route_button("Pots", "pots", class_="btn"),
+                route_button(
+                    "Print Labels", "tool", value="Print Labels", class_="btn"
+                ),
                 route_button("Settings", "tool", value="Settings", class_="btn"),
                 ui.input_action_button("logout", "Sign out"),
                 aria_label="LeafLab tools",
@@ -1302,6 +1311,7 @@ def server(input, output, session):
                 ),
                 field_panel(),
                 propagation_panel(),
+                print_labels_panel(),
                 ui.nav_panel("Pots", ui.output_ui("pots_page")),
                 ui.nav_panel(
                     "Quick measurement", ui.output_ui("quick_measurement_form")

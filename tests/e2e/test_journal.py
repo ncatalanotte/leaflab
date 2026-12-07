@@ -417,6 +417,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     name = f"Barcode {uuid4().hex[:8]}"
     page.get_by_label("Scientific name", exact=True).fill("Alocasia macrorrhizos")
     page.get_by_label("Common name", exact=True).fill("Giant taro")
+    page.get_by_label("Nursery label (optional)", exact=True).fill("Test Nursery")
     page.get_by_label("Nickname", exact=True).fill(name)
     page.get_by_label("Pot", exact=True).select_option("new")
     page.get_by_label("Variegation", exact=True).select_option("None observed")
@@ -428,6 +429,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     label = page.locator(".print-label")
     expect(label.locator("strong")).to_have_text("Alocasia macrorrhizos")
     expect(label.locator("em")).to_have_text("Giant taro")
+    expect(label.get_by_text("Nursery · Test Nursery", exact=True)).to_be_visible()
     expect(label.get_by_text("None observed", exact=True)).to_have_count(0)
     expect(label.locator("svg rect").first).to_be_attached()
     code = label.locator(".label-code").inner_text()

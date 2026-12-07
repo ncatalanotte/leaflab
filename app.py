@@ -2367,6 +2367,9 @@ def server(input, output, session):
                         plant["cultivar"],
                         variegation,
                         f"Acquired {measured_on:%b %d, %Y}" if measured_on else None,
+                        f"Nursery · {plant['nursery_label'].strip()}"
+                        if (plant["nursery_label"] or "").strip()
+                        else None,
                         " · ".join(
                             filter(
                                 None,

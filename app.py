@@ -102,7 +102,6 @@ app_ui = ui.page_fluid(
     ui.tags.script(src="time-input.js", defer=True),
     ui.tags.script(src="charts.js", defer=True),
     ui.tags.script(src="collection.js", defer=True),
-    ui.tags.script(src="vendor/jsbarcode-3.11.6.min.js", defer=True),
     ui.tags.script(src="vendor/zxing-browser-0.1.5.min.js", defer=True),
     ui.tags.script(src="labels.js", defer=True),
     ui.tags.script(src="field-trace.js", defer=True),

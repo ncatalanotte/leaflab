@@ -431,13 +431,13 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(label.locator("em")).to_have_text("Giant taro")
     expect(label.get_by_text("Nursery · Test Nursery", exact=True)).to_be_visible()
     expect(label.get_by_text("None observed", exact=True)).to_have_count(0)
-    expect(label.locator("svg rect").first).to_be_attached()
+    expect(label.locator("svg[data-qr-code] rect").nth(1)).to_be_attached()
     code = label.locator(".label-code").inner_text()
     assert (
         label.locator("svg").evaluate("""async svg => {
         const source = new XMLSerializer().serializeToString(svg);
         const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source);
-        const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+        const reader = new ZXingBrowser.BrowserQRCodeReader();
         return (await reader.decodeFromImageUrl(url)).getText();
     }""")
         == code
@@ -451,7 +451,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(scan).to_have_attribute("aria-expanded", "false")
     page.evaluate("""() => {
         window.scannerStops = 0;
-        ZXingBrowser.BrowserMultiFormatOneDReader.prototype.decodeFromVideoDevice = async () => ({
+        ZXingBrowser.BrowserMultiFormatReader.prototype.decodeFromVideoDevice = async () => ({
             stop: () => window.scannerStops++
         });
     }""")
@@ -463,7 +463,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(page.locator("#label-scanner")).to_be_hidden()
     assert page.evaluate("window.scannerStops") == 1
     page.evaluate("""() => {
-        ZXingBrowser.BrowserMultiFormatOneDReader.prototype.decodeFromVideoDevice = async () => {
+        ZXingBrowser.BrowserMultiFormatReader.prototype.decodeFromVideoDevice = async () => {
             throw new DOMException('Camera denied', 'NotAllowedError');
         };
     }""")
@@ -474,6 +474,25 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
     expect(page.locator(".label-code")).to_have_text(code)
     expect(scan).to_have_attribute("aria-expanded", "false")
+    page.get_by_role("button", name="All plants", exact=True).click()
+    page.evaluate(
+        """code => {
+        ZXingBrowser.BrowserMultiFormatReader.prototype.decodeFromVideoDevice = async (_device, _video, onResult) => {
+            const controls = { stop() {} };
+            setTimeout(() => onResult({getText: () => code}, undefined, controls), 0);
+            return controls;
+        };
+    }""",
+        code,
+    )
+    scan.click()
+    expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    expect(page.locator("#notice")).to_have_text("Label opened.")
+    page.evaluate("""() => {
+        ZXingBrowser.BrowserMultiFormatReader.prototype.decodeFromVideoDevice = async () => {
+            throw new DOMException('Camera denied', 'NotAllowedError');
+        };
+    }""")
     page.locator("#header_tools summary").click()
     page.get_by_role("button", name="Propagation", exact=True).click()
     page.get_by_text("Start propagation", exact=True).click()
@@ -535,12 +554,17 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(
         slots.nth(0).get_by_text("Nursery · Test Nursery", exact=True)
     ).to_have_count(1)
-    expect(slots.nth(2).locator(".label-scientific")).to_have_text("Test shared pot")
-    expect(slots.nth(3).locator(".label-scientific")).to_have_count(0)
-    assert slots.evaluate_all("""nodes => nodes.map(n => {
-        const r = n.getBoundingClientRect();
-        return [r.x,r.y,r.width,r.height];
-    })""") == [[0, i * 144, 384, 144] for i in range(4)]
+    expect(slots.nth(2).get_by_text("Test shared pot", exact=True)).to_have_count(1)
+    expect(slots.nth(3).locator("[data-qr-code]")).to_have_count(0)
+    assert slots.evaluate_all(
+        "nodes => nodes.map(n => n.getAttribute('transform'))"
+    ) == [f"translate(0 {i * 108})" for i in range(4)]
+    assert (
+        slots.locator("[data-qr-code]").evaluate_all(
+            "nodes => nodes.map(n => [n.getAttribute('x'), n.getAttribute('width')])"
+        )
+        == [["216", "62"]] * 3
+    )
     assert document.locator("style").evaluate(
         "(node) => node.textContent.includes('size: 4in 6in')"
     )

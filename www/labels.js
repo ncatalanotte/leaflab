@@ -21,10 +21,82 @@
     if (open) panel.querySelector("[data-label-camera]").focus();
   }
 
+  const svgNamespace = "http://www.w3.org/2000/svg";
+
   function draw(node) {
-    JsBarcode(node, node.dataset.barcode, {
-      format: "CODE128", displayValue: false, width: 2, height: 48, margin: 20
-    });
+    if (node.dataset.rendered) return;
+    const qr = new ZXingBrowser.BrowserQRCodeSvgWriter().write(node.dataset.qrCode, 116, 116);
+    node.setAttribute("viewBox", "0 0 116 116");
+    node.setAttribute("width", "116");
+    node.setAttribute("height", "116");
+    node.setAttribute("shape-rendering", "crispEdges");
+    const paper = document.createElementNS(svgNamespace, "rect");
+    paper.setAttribute("width", "116");
+    paper.setAttribute("height", "116");
+    paper.setAttribute("fill", "#fff");
+    node.replaceChildren(paper, ...qr.children);
+    node.dataset.rendered = "true";
+  }
+
+  function printSheet(doc, labels) {
+    const element = (tag, attrs, value) => {
+      const node = doc.createElementNS(svgNamespace, tag);
+      Object.entries(attrs).forEach(([key, attr]) => node.setAttribute(key, attr));
+      if (value) node.textContent = value;
+      return node;
+    };
+    const sheet = element("svg", {viewBox: "0 0 288 432", class: "label-sheet", role: "img",
+      "aria-label": "Four stacked label slots"});
+    const measure = document.createElement("canvas").getContext("2d");
+    const wrap = (text, size, weight) => {
+      measure.font = `${weight} ${size}px Arial`;
+      const rows = [""];
+      for (const word of text.split(/\s+/)) {
+        const last = rows.length - 1;
+        const combined = [rows[last], word].filter(Boolean).join(" ");
+        if (measure.measureText(combined).width <= 201) {
+          rows[last] = combined;
+        } else if (measure.measureText(word).width <= 201) {
+          rows.push(word);
+        } else {
+          for (const glyph of word) {
+            const row = rows.length - 1;
+            if (measure.measureText(rows[row] + glyph).width > 201) rows.push(glyph);
+            else rows[row] += glyph;
+          }
+        }
+      }
+      return rows.filter(Boolean);
+    };
+    for (let i = 0; i < sheetCapacity; i++) {
+      const group = element("g", {class: "label-slot", transform: `translate(0 ${i * 108})`});
+      sheet.append(group);
+      if (i < sheetCapacity - 1) {
+        group.append(element("path", {d: "M8 107.5H280", stroke: "#111", "stroke-width": ".35", "stroke-dasharray": "2 3"}));
+      }
+      const label = labels[i];
+      if (!label) continue;
+      let y = 15;
+      for (const node of label.querySelectorAll(".label-scientific, .label-common, .label-line")) {
+        const major = node.matches(".label-scientific");
+        const weight = major ? "bold" : "normal";
+        const size = major ? 10 : 7;
+        for (const row of wrap(node.textContent, size, weight)) {
+          if (y > 98) break;
+          group.append(element("text", {x: 9, y, "font-size": size, "font-weight": weight,
+            "font-family": "Arial, sans-serif", "font-style": node.matches(".label-common") ? "italic" : "normal"}, row));
+          y += size + 2;
+        }
+      }
+      const qr = doc.importNode(label.querySelector("[data-qr-code]"), true);
+      qr.setAttribute("x", "216");
+      qr.setAttribute("y", "12");
+      qr.setAttribute("width", "62");
+      qr.setAttribute("height", "62");
+      group.append(qr, element("text", {x: 247, y: 83, "font-size": 5.8,
+        "font-family": "monospace", "text-anchor": "middle"}, label.querySelector(".label-code").textContent));
+    }
+    doc.body.append(sheet);
   }
 
   function printLabels(labels, width) {
@@ -40,57 +112,31 @@
     style.textContent = `
       @page { ${isSheet ? "size: 4in 6in; margin: 0;" : "margin: 2mm;"} }
       body { color: #000; background: #fff; font: 10pt/1.2 Arial, sans-serif; margin: 0; }
-      .print-label { overflow-wrap: anywhere; }
-      .label-scientific { display: block; font-size: 12pt; font-weight: bold; }
-      .label-common { display: block; font-weight: normal; font-style: italic; }
-      .label-line { display: block; margin-top: 1mm; }
-      svg { display: block; width: 100%; max-width: 70mm; height: auto; }
-      .label-code { display: block; font: 9pt monospace; }
-      ${isSheet ? `
-        .label-sheet { width: 4in; height: 6in; box-sizing: border-box; }
-        .label-slot {
-          width: 4in; height: 1.5in; box-sizing: border-box;
-          display: grid; grid-template-columns: minmax(0, 1fr) 1.58in;
-          gap: .10in; align-items: center; padding: .08in .12in;
-          border-bottom: .35pt dashed #000; break-inside: avoid;
-        }
-        .label-slot:nth-child(4) { border-bottom: 0; }
-        .label-slot .label-scientific { font-size: 10pt; }
-        .label-slot .label-common, .label-slot .label-line { font-size: 7pt; }
-        .label-slot .label-line { margin-top: .4mm; }
-        .label-slot .label-code { font-size: 7pt; text-align: center; }
-        .label-slot .label-text { line-height: 1.12; }
-        .label-slot .label-barcode { min-width: 0; }
-        @media screen { .label-sheet { outline: 1px solid #bbb; } }
-      ` : `.print-label { max-width: ${width}mm; }`}
+      .label-sheet { display: block; width: 4in; height: 6in; }
+      .print-label { max-width: ${width ?? 102}mm; overflow-wrap: anywhere; display: grid;
+        grid-template-columns: minmax(0, 1fr) 34%; column-gap: 1mm; align-items: start; }
+      .print-label > :not(svg, .label-code) { grid-column: 1; }
+      .label-scientific { font-size: 12pt; font-weight: bold; }
+      .label-common { font-weight: normal; font-style: italic; }
+      .label-line { margin-top: 1mm; }
+      .print-label svg { grid-column: 2; grid-row: 1 / span 3; width: 100%; height: auto; }
+      .label-code { grid-column: 2; text-align: center; font: 6pt monospace; }
+      @media screen { .label-sheet { outline: 1px solid #bbb; } }
+      @media print { .print-again { display: none; } }
     `;
     doc.head.append(style);
-    if (isSheet) {
-      const sheet = doc.createElement("section");
-      sheet.className = "label-sheet";
-      for (let i = 0; i < sheetCapacity; i++) {
-        const slot = doc.createElement("article");
-        slot.className = "label-slot";
-        const source = labels[i];
-        if (source) {
-          const text = doc.createElement("div");
-          text.className = "label-text";
-          const barcode = doc.createElement("div");
-          barcode.className = "label-barcode";
-          for (const node of source.children) {
-            const target = node.matches("[data-barcode], .label-code") ? barcode : text;
-            target.append(doc.importNode(node, true));
-          }
-          slot.append(text, barcode);
-        }
-        sheet.append(slot);
-      }
-      doc.body.append(sheet);
-    } else {
-      doc.body.append(doc.importNode(labels[0], true));
-    }
+    if (isSheet) printSheet(doc, labels);
+    else doc.body.append(doc.importNode(labels[0], true));
+    const retry = doc.createElement("button");
+    retry.textContent = "Open print dialog";
+    retry.className = "print-again";
+    retry.addEventListener("click", () => printWindow.print());
+    doc.body.append(retry);
+    // Safari can snapshot a newly opened document before its first layout.
     printWindow.focus();
-    printWindow.print();
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      if (!printWindow.closed) printWindow.print();
+    }));
   }
 
   function updateSheetControls() {
@@ -129,7 +175,7 @@
     feedback.textContent = "Waiting for camera permission…";
     video.hidden = false;
     try {
-      const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+      const reader = new ZXingBrowser.BrowserMultiFormatReader();
       const controls = await reader.decodeFromVideoDevice(undefined, video, (result, error, control) => {
         if (!result || currentAttempt !== attempt) return;
         const code = result.getText();
@@ -142,7 +188,7 @@
       if (currentAttempt !== attempt) controls.stop();
       else {
         scanner = controls;
-        feedback.textContent = "Hold the barcode horizontally in the camera view.";
+        feedback.textContent = "Center the QR code in the camera view.";
       }
     } catch {
       if (currentAttempt === attempt) {
@@ -186,7 +232,7 @@
     } else if ("printLabel" in button.dataset || "addLabelSheet" in button.dataset) {
       const preview = button.closest(".label-preview");
       const label = preview.querySelector(".print-label");
-      draw(label.querySelector("[data-barcode]"));
+      draw(label.querySelector("[data-qr-code]"));
       if ("addLabelSheet" in button.dataset) {
         if (sheetLabels.length < sheetCapacity) sheetLabels.push(label.cloneNode(true));
         updateSheetControls();
@@ -215,8 +261,7 @@
     if (!document.getElementById("print-label-queue")) sheetLabels.length = 0;
     updateSheetControls();
     if (scanner && !document.getElementById("label-video")) stop();
-    document.querySelectorAll("[data-barcode]:not([data-rendered])").forEach(node => {
-      node.dataset.rendered = "true";
+    document.querySelectorAll("[data-qr-code]:not([data-rendered])").forEach(node => {
       draw(node);
     });
   };

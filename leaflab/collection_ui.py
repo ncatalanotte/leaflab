@@ -74,9 +74,9 @@ def label_preview(prefix, record, scientific, common, lines):
                 ui.Tag(
                     "svg",
                     {
-                        "data-barcode": code,
+                        "data-qr-code": code,
                         "role": "img",
-                        "aria-label": f"Barcode {code}",
+                        "aria-label": f"QR code {code}",
                     },
                 ),
                 ui.tags.code(code, class_="label-code"),
@@ -216,7 +216,7 @@ def scanner_panel():
         ui.input_action_button("open_label", "Open label"),
         id="label-scanner",
         class_="panel",
-        aria_label="Barcode scanner",
+        aria_label="Label scanner",
         hidden=True,
     )
 

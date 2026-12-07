@@ -645,7 +645,10 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .label-scientific { font-size: 1.1rem; font-weight: 750; }
 .label-common { font-style: italic; font-weight: 400; }
 .label-line { margin-top: .25rem; font-size: .86rem; }
-.print-label svg { display: block; width: min(100%, 19rem); height: auto; }
+.print-label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 32%); column-gap: .65rem; align-items: start; }
+.print-label > :not(svg, .label-code) { grid-column: 1; }
+.print-label svg { display: block; grid-column: 2; grid-row: 1 / span 3; width: min(100%, 6rem); height: auto; justify-self: center; }
+.print-label .label-code { grid-column: 2; text-align: center; }
 .label-code { margin-bottom: .25rem; }
 .label-preview .btn { margin-top: .6rem; }
 .label-sheet-controls { margin-top: .8rem; }

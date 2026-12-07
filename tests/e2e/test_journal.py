@@ -446,6 +446,11 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(page.locator(".label-preview [data-label-sheet-status]")).to_have_text(
         "1 of 4 labels"
     )
+    page.locator("#collection_add summary").click()
+    page.get_by_role("button", name="Hardened leaf", exact=True).click()
+    page.locator("#historical_length").fill("6")
+    page.get_by_role("button", name="Save hardened leaf", exact=True).click()
+    expect(page.get_by_role("button", name="Open Leaf 1", exact=True)).to_be_visible()
     page.get_by_role("button", name="All plants", exact=True).click()
     scan = page.get_by_role("button", name="Scan", exact=True)
     expect(scan).to_have_attribute("aria-expanded", "false")
@@ -471,10 +476,17 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(page.locator("#label-camera-feedback")).to_contain_text("Camera unavailable")
     page.get_by_label("Printed label ID").fill(code)
     page.get_by_role("button", name="Open label", exact=True).click()
-    expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
-    expect(page.locator(".label-code")).to_have_text(code)
-    expect(scan).to_have_attribute("aria-expanded", "false")
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Start a leaf")).to_be_visible()
+    dialog.get_by_role("button", name="Add measurement", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Add measurement", exact=True)
+    ).to_be_visible()
+    expect(page.locator("#quick_plant option:checked")).to_have_text(name)
+    expect(page.locator("#quick_leaf option:checked")).to_have_text("Leaf 1 · Hardened")
     page.get_by_role("button", name="All plants", exact=True).click()
+    expect(scan).to_have_attribute("aria-expanded", "false")
     page.evaluate(
         """code => {
         ZXingBrowser.BrowserMultiFormatReader.prototype.decodeFromVideoDevice = async (_device, _video, onResult) => {
@@ -486,8 +498,9 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
         code,
     )
     scan.click()
+    expect(dialog.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    dialog.get_by_role("button", name="View plant", exact=True).click()
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
-    expect(page.locator("#notice")).to_have_text("Label opened.")
     page.evaluate("""() => {
         ZXingBrowser.BrowserMultiFormatReader.prototype.decodeFromVideoDevice = async () => {
             throw new DOMException('Camera denied', 'NotAllowedError');
@@ -513,6 +526,7 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     scan.click()
     page.get_by_label("Printed label ID").fill(code)
     page.get_by_role("button", name="Open label", exact=True).click()
+    dialog.get_by_role("button", name="View plant", exact=True).click()
     page.get_by_role("button", name="Test shared pot · Ø 15.24 cm", exact=True).click()
     expect(
         page.locator("#pots_page").get_by_role(
@@ -524,8 +538,33 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     pot_page.get_by_text("Print / Reprint label", exact=True).click()
     pot_label = pot_page.locator(".print-label")
     expect(pot_label.locator(".label-scientific")).to_have_text("Test shared pot")
-    expect(pot_label.locator(".label-common, .label-line")).to_have_count(0)
+    expect(pot_label.locator(".label-common")).to_have_count(0)
+    expect(pot_label.locator(".label-line")).to_have_text(f"Occupants · {name}")
+    expect(pot_label.locator("svg[data-qr-code]")).to_have_count(1)
     expect(pot_label.locator(".label-code")).to_contain_text("POT-")
+    pot_code = pot_label.locator(".label-code").inner_text()
+    page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+    expect(page.get_by_role("heading", name="Collection", exact=True)).to_be_visible()
+    for event in ("Watered", "Repotted"):
+        if event == "Repotted":
+            page.get_by_role("button", name="LeafLab Collection", exact=True).click()
+            expect(
+                page.get_by_role("heading", name="Collection", exact=True)
+            ).to_be_visible()
+        scan.click()
+        page.get_by_label("Printed label ID").fill(pot_code)
+        page.get_by_role("button", name="Open label", exact=True).click()
+        expect(
+            dialog.get_by_role("heading", name="Test shared pot", exact=True)
+        ).to_be_visible()
+        expect(
+            dialog.get_by_role("button", name="View plant", exact=True)
+        ).to_have_count(0)
+        dialog.get_by_label("Pot event", exact=True).select_option(event)
+        dialog.get_by_role("button", name="Save pot event", exact=True).click()
+        expect(page.locator("#notice")).to_have_text("Pot event recorded.")
+        expect(pot_page.get_by_role("cell", name=event, exact=True)).to_be_visible()
+    pot_page.get_by_text("Print / Reprint label", exact=True).click()
     expect(pot_page.locator("[data-label-sheet-status]")).to_have_text("1 of 4 labels")
     for _ in range(3):
         pot_page.get_by_role("button", name="Add to print queue", exact=True).click()

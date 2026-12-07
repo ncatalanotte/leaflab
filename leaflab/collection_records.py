@@ -19,6 +19,7 @@ VARIEGATION = (
     "Mint variegation",
     "Other variegation",
 )
+POT_EVENT_KINDS = ("Watered", "Repotted", "Substrate changed", "Other")
 METHODS = ["Corm", "Cutting", "Division", "Seedling"]
 STAGES = [
     "Waiting",
@@ -306,7 +307,7 @@ class CollectionRecords:
             return assign_pot(conn, owner, plant["id"], **values)
 
     def add_pot_event(self, owner, pot, on, kind, notes):
-        if kind not in {"Watered", "Substrate changed", "Other"}:
+        if kind not in POT_EVENT_KINDS:
             raise DomainError("Choose a pot event type.")
         with transaction(self.engine, owner) as conn:
             pot = owned(conn, owner, "pots", pot)

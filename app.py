@@ -28,6 +28,7 @@ from leaflab.collection_records import (
 )
 from leaflab.collection_ui import (
     label_preview,
+    pot_event_fields,
     pot_inputs,
     pot_values,
     print_labels_panel,
@@ -602,6 +603,8 @@ def server(input, output, session):
         if not isinstance(event, dict):
             return
         destination, value = event.get("destination"), event.get("value")
+        if event.get("labelAction"):
+            ui.modal_remove()
         if destination == "collection":
             species_choice.set("")
             pot_choice.set("")
@@ -637,12 +640,28 @@ def server(input, output, session):
             prop_choice.set(value or "")
             ui.update_navset("navigation", selected="Propagation")
             return
-        elif destination == "plant":
-            if not any(str(row["id"]) == value for row in plants()):
+        elif destination in {"plant", "plant_measurement", "plant_start_leaf"}:
+            plant = record_for(plants(), value)
+            if not plant or (destination != "plant" and plant["archived"]):
                 return
             plant_choice.set(value)
             pot_choice.set("")
             leaf_choice.set("")
+            if destination == "plant_measurement":
+                eligible = [
+                    leaf for leaf in quick_leaves() if str(leaf["plant_id"]) == value
+                ]
+                expanding = [leaf for leaf in eligible if leaf["status"] == "expanding"]
+                choices = expanding or eligible
+                selected = str(choices[0]["id"]) if len(choices) == 1 else ""
+                quick_context.set((value, selected, uuid4()))
+                quick_request.set(None)
+                ui.update_navset("navigation", selected="Quick measurement")
+                return
+            if destination == "plant_start_leaf":
+                ui.update_navset("navigation", selected="Collection")
+                await session.send_custom_message("leaflab.openNewLeafForm", {})
+                return
         elif destination == "illustrated_leaf":
             leaf = record_for(owned_leaves(), value)
             if not leaf:
@@ -2179,7 +2198,15 @@ def server(input, output, session):
                 class_="page-heading",
             ),
             ui.p(size_text(pot), " · ", pot["medium"] or "Substrate unrecorded"),
-            label_preview("POT", pot, pot["name"], None, []),
+            label_preview(
+                "POT",
+                pot,
+                pot["name"],
+                None,
+                [f"Occupants · {', '.join(row['display_name'] for row in occupants)}"]
+                if occupants
+                else [],
+            ),
             ui.tags.details(
                 ui.tags.summary("Edit pot size"),
                 ui.input_text("edited_pot_diameter", "Diameter"),
@@ -2208,13 +2235,7 @@ def server(input, output, session):
             else ui.p("No plants currently assigned."),
             ui.tags.details(
                 ui.tags.summary("Log a shared pot event"),
-                ui.input_date("pot_event_date", "Date", value=today()),
-                ui.input_select(
-                    "pot_event_kind",
-                    "Event",
-                    ["Watered", "Substrate changed", "Other"],
-                ),
-                ui.input_text_area("pot_event_notes", "Notes"),
+                pot_event_fields("pot_event", today()),
                 ui.input_action_button("save_pot_event", "Save pot event"),
             ),
             table(

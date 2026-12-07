@@ -56,12 +56,13 @@ document.addEventListener("click", (event) => {
 
   const route = event.target.closest("[data-journal-route]");
   if (route) {
-    if (["collection", "species", "pots", "pot", "plant", "leaf", "illustrated_leaf", "log_leaf", "propagation", "tool", "quick_measurement"].includes(route.dataset.journalRoute)) {
+    if (["collection", "species", "pots", "pot", "plant", "plant_measurement", "plant_start_leaf", "leaf", "illustrated_leaf", "log_leaf", "propagation", "tool", "quick_measurement"].includes(route.dataset.journalRoute)) {
       showCollectionForm(null);
     }
     Shiny.setInputValue("journal_route", {
       destination: route.dataset.journalRoute,
-      value: route.dataset.journalValue
+      value: route.dataset.journalValue,
+      labelAction: "labelAction" in route.dataset
     }, { priority: "event" });
     return;
   }
@@ -95,6 +96,11 @@ function showCollectionForm(id) {
 }
 
 Shiny.addCustomMessageHandler("leaflab.openPlantForm", _message => showCollectionForm("collection_plant"));
+Shiny.addCustomMessageHandler("leaflab.openNewLeafForm", _message => {
+  document.querySelector("#collection_leaf [data-leaf-outline]")
+    ?.dispatchEvent(new Event("leaflab-reset-outline"));
+  showCollectionForm("collection_leaf");
+});
 Shiny.addCustomMessageHandler("leaflab.closeLeafForm", _message => {
   document.querySelector("#collection_leaf [data-leaf-outline]")?.dispatchEvent(new Event("leaflab-reset-outline"));
   showCollectionForm(null);

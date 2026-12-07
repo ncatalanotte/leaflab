@@ -5,6 +5,7 @@ from shiny import reactive, render, ui
 from .collection_records import (
     METHODS,
     POSITIONS,
+    POT_EVENT_KINDS,
     ROOTS,
     STAGES,
     VARIEGATION,
@@ -206,6 +207,14 @@ def scan_button():
     )
 
 
+def pot_event_fields(prefix, today):
+    return ui.TagList(
+        ui.input_date(f"{prefix}_date", "Date", value=today, max=today),
+        ui.input_select(f"{prefix}_kind", "Pot event", POT_EVENT_KINDS),
+        ui.input_text_area(f"{prefix}_notes", "Notes"),
+    )
+
+
 def scanner_panel():
     return ui.tags.section(
         ui.tags.button("Use camera", type="button", class_="btn", data_label_camera=""),
@@ -288,6 +297,14 @@ def register(
             class_="pot-setup",
         )
 
+    scanned_pot = reactive.value("")
+
+    def show_pot(key):
+        plant_choice.set("")
+        leaf_choice.set("")
+        pot_choice.set(key)
+        ui.update_navset("navigation", selected="Pots")
+
     async def resolve(raw):
         match = records.resolve(identity.owner(), raw)
         if not match:
@@ -297,30 +314,89 @@ def register(
         if prefix == "PRO" and row["resulting_plant_id"]:
             prefix = "PLT"
             row = {"id": row["resulting_plant_id"]}
-        if prefix == "POT":
-            occupancy = index()["occupancy"]
-            occupants = [
-                plant
-                for plant in plants()
-                if occupancy.get(plant["id"]) == row["id"] and not plant["archived"]
-            ]
-            if len(occupants) == 1:
-                prefix, row = "PLT", occupants[0]
-        if prefix == "PLT":
-            plant_choice.set(str(row["id"]))
-            leaf_choice.set("")
-            pot_choice.set("")
-            ui.update_navset("navigation", selected="Collection")
-        elif prefix == "POT":
-            plant_choice.set("")
-            leaf_choice.set("")
-            pot_choice.set(str(row["id"]))
-            ui.update_navset("navigation", selected="Pots")
-        else:
-            prop_choice.set(str(row["id"]))
-            ui.update_navset("navigation", selected="Propagation")
-        notice("Label opened.")
+        key = str(row["id"])
         await session.send_custom_message("leaflab.closeScanner", {})
+        if prefix == "POT":
+            scanned_pot.set(key)
+            ui.modal_show(
+                ui.modal(
+                    ui.p("Log one event for this pot and the plants it holds."),
+                    pot_event_fields("scanned_pot_event", today()),
+                    title=row["name"],
+                    footer=ui.TagList(
+                        ui.modal_button("Cancel"),
+                        route_button(
+                            "View pot", "pot", value=key, data_label_action=""
+                        ),
+                        ui.input_action_button(
+                            "save_scanned_pot_event", "Save pot event", class_="primary"
+                        ),
+                    ),
+                    easy_close=True,
+                )
+            )
+        elif prefix == "PLT":
+            plant = record_for(plants(), key)
+            if not plant:
+                return
+            eligible = not plant["archived"] and any(
+                not leaf["cut_off"]
+                and leaf["status"] in {"expanding", "length_stable", "hardened"}
+                for leaf in service.leaves(identity.owner(), key)
+            )
+            ui.modal_show(
+                ui.modal(
+                    ui.div(
+                        route_button(
+                            "View plant", "plant", value=key, data_label_action=""
+                        ),
+                        route_button(
+                            "Add measurement",
+                            "plant_measurement",
+                            value=key,
+                            data_label_action="",
+                        )
+                        if eligible
+                        else None,
+                        route_button(
+                            "Start a leaf",
+                            "plant_start_leaf",
+                            value=key,
+                            data_label_action="",
+                        )
+                        if not plant["archived"]
+                        else None,
+                        class_="leaf-dashboard-actions",
+                    ),
+                    title=plant["display_name"],
+                    footer=ui.modal_button("Close"),
+                    easy_close=True,
+                )
+            )
+        else:
+            prop_choice.set(key)
+            ui.update_navset("navigation", selected="Propagation")
+            notice("Label opened.")
+
+    @reactive.effect
+    @reactive.event(input.save_scanned_pot_event)
+    def save_scanned_pot():
+        key = scanned_pot.get()
+        if not key:
+            return
+        if action(
+            lambda owner: records.add_pot_event(
+                owner,
+                key,
+                optional_date(input.scanned_pot_event_date()) or today(),
+                input.scanned_pot_event_kind(),
+                input.scanned_pot_event_notes(),
+            ),
+            "Pot event recorded.",
+        ):
+            scanned_pot.set("")
+            ui.modal_remove()
+            show_pot(key)
 
     @reactive.effect
     @reactive.event(input.camera_label)

@@ -1,6 +1,8 @@
 (() => {
   let scanner;
   let attempt = 0;
+  const sheetLabels = [];
+  const sheetCapacity = 4;
   function stop() {
     attempt++;
     scanner?.stop();
@@ -25,28 +27,82 @@
     });
   }
 
-  function print(label, width) {
-    draw(label.querySelector("[data-barcode]"));
-    const printWindow = window.open("", "_blank", "width=550,height=450");
+  function printLabels(labels, width) {
+    const isSheet = width === undefined;
+    const printWindow = window.open("", "_blank", "width=550,height=650");
     if (!printWindow) {
       window.alert("Allow pop-ups to open the label print preview.");
       return;
     }
     const doc = printWindow.document;
-    doc.title = "LeafLab label";
+    doc.title = isSheet ? "LeafLab 4 × 6 label sheet" : "LeafLab label";
     const style = doc.createElement("style");
-    style.textContent = `@page { margin: 2mm; }
+    style.textContent = `
+      @page { ${isSheet ? "size: 4in 6in; margin: 0;" : "margin: 2mm;"} }
       body { color: #000; background: #fff; font: 10pt/1.2 Arial, sans-serif; margin: 0; }
-      .print-label { max-width: ${width}mm; overflow-wrap: anywhere; }
+      .print-label { overflow-wrap: anywhere; }
       .label-scientific { display: block; font-size: 12pt; font-weight: bold; }
       .label-common { display: block; font-weight: normal; font-style: italic; }
       .label-line { display: block; margin-top: 1mm; }
       svg { display: block; width: 100%; max-width: 70mm; height: auto; }
-      .label-code { display: block; font: 9pt monospace; }`;
+      .label-code { display: block; font: 9pt monospace; }
+      ${isSheet ? `
+        .label-sheet { width: 4in; height: 6in; box-sizing: border-box; }
+        .label-slot {
+          width: 4in; height: 1.5in; box-sizing: border-box;
+          display: grid; grid-template-columns: minmax(0, 1fr) 1.58in;
+          gap: .10in; align-items: center; padding: .08in .12in;
+          border-bottom: .35pt dashed #000; break-inside: avoid;
+        }
+        .label-slot:nth-child(4) { border-bottom: 0; }
+        .label-slot .label-scientific { font-size: 10pt; }
+        .label-slot .label-common, .label-slot .label-line { font-size: 7pt; }
+        .label-slot .label-line { margin-top: .4mm; }
+        .label-slot .label-code { font-size: 7pt; text-align: center; }
+        .label-slot .label-text { line-height: 1.12; }
+        .label-slot .label-barcode { min-width: 0; }
+        @media screen { .label-sheet { outline: 1px solid #bbb; } }
+      ` : `.print-label { max-width: ${width}mm; }`}
+    `;
     doc.head.append(style);
-    doc.body.append(doc.importNode(label, true));
+    if (isSheet) {
+      const sheet = doc.createElement("section");
+      sheet.className = "label-sheet";
+      for (let i = 0; i < sheetCapacity; i++) {
+        const slot = doc.createElement("article");
+        slot.className = "label-slot";
+        const source = labels[i];
+        if (source) {
+          const text = doc.createElement("div");
+          text.className = "label-text";
+          const barcode = doc.createElement("div");
+          barcode.className = "label-barcode";
+          for (const node of source.children) {
+            const target = node.matches("[data-barcode], .label-code") ? barcode : text;
+            target.append(doc.importNode(node, true));
+          }
+          slot.append(text, barcode);
+        }
+        sheet.append(slot);
+      }
+      doc.body.append(sheet);
+    } else {
+      doc.body.append(doc.importNode(labels[0], true));
+    }
     printWindow.focus();
     printWindow.print();
+  }
+
+  function updateSheetControls() {
+    const count = sheetLabels.length;
+    document.querySelectorAll(".label-sheet-controls").forEach(controls => {
+      const status = controls.querySelector("[data-label-sheet-status]");
+      const message = `${count} of ${sheetCapacity} labels`;
+      if (status.textContent !== message) status.textContent = message;
+      controls.querySelector("[data-add-label-sheet]").disabled = count >= sheetCapacity;
+      controls.querySelector("[data-print-label-sheet]").disabled = count === 0;
+      controls.querySelector("[data-clear-label-sheet]").disabled = count === 0;
+    });
   }
 
   async function startCamera() {
@@ -96,12 +152,24 @@
       setPanel(false);
     }
 
-    const button = event.target.closest("[data-print-label], [data-label-camera], [data-label-stop]");
+    const button = event.target.closest("[data-print-label], [data-add-label-sheet], [data-print-label-sheet], [data-clear-label-sheet], [data-label-camera], [data-label-stop]");
     if (!button) return;
-    if ("printLabel" in button.dataset) {
+    if ("printLabelSheet" in button.dataset) {
+      if (sheetLabels.length) printLabels(sheetLabels);
+    } else if ("clearLabelSheet" in button.dataset) {
+      sheetLabels.length = 0;
+      updateSheetControls();
+    } else if ("printLabel" in button.dataset || "addLabelSheet" in button.dataset) {
       const preview = button.closest(".label-preview");
-      const width = Number(preview.querySelector("[data-label-width]").value);
-      print(preview.querySelector(".print-label"), [38, 50, 62, 76].includes(width) ? width : 62);
+      const label = preview.querySelector(".print-label");
+      draw(label.querySelector("[data-barcode]"));
+      if ("addLabelSheet" in button.dataset) {
+        if (sheetLabels.length < sheetCapacity) sheetLabels.push(label.cloneNode(true));
+        updateSheetControls();
+      } else {
+        const width = Number(preview.querySelector("[data-label-width]").value);
+        printLabels([label], [38, 50, 62, 76].includes(width) ? width : 62);
+      }
     } else if ("labelStop" in button.dataset) {
       stop();
     } else {
@@ -120,6 +188,7 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
   window.addEventListener("pagehide", stop);
   const render = () => {
+    updateSheetControls();
     if (scanner && !document.getElementById("label-video")) stop();
     document.querySelectorAll("[data-barcode]:not([data-rendered])").forEach(node => {
       node.dataset.rendered = "true";

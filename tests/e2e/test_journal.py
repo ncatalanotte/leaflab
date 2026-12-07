@@ -442,6 +442,9 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     }""")
         == code
     )
+    page.get_by_text("4 × 6 label sheet", exact=True).click()
+    page.get_by_role("button", name="Add to sheet", exact=True).click()
+    expect(page.locator("[data-label-sheet-status]")).to_have_text("1 of 4 labels")
     page.get_by_role("button", name="All plants", exact=True).click()
     scan = page.get_by_role("button", name="Scan", exact=True)
     expect(scan).to_have_attribute("aria-expanded", "false")
@@ -503,6 +506,38 @@ def test_printable_label_roundtrips_through_collection_lookup(page):
     expect(pot_label.locator(".label-scientific")).to_have_text("Test shared pot")
     expect(pot_label.locator(".label-common, .label-line")).to_have_count(0)
     expect(pot_label.locator(".label-code")).to_contain_text("POT-")
+    pot_page.get_by_text("4 × 6 label sheet", exact=True).click()
+    expect(pot_page.locator("[data-label-sheet-status]")).to_have_text("1 of 4 labels")
+    for _ in range(3):
+        pot_page.get_by_role("button", name="Add to sheet", exact=True).click()
+    expect(
+        pot_page.get_by_role("button", name="Add to sheet", exact=True)
+    ).to_be_disabled()
+    page.evaluate("""() => {
+        const frame = document.createElement("iframe");
+        frame.title = "Captured sheet";
+        frame.style = "position:absolute;left:-1000px;width:384px;height:576px";
+        document.body.append(frame);
+        const doc = frame.contentDocument;
+        window.open = () => ({document:doc, focus() {}, print() {}});
+    }""")
+    pot_page.get_by_role("button", name="Print sheet", exact=True).click()
+    document = page.frame_locator('iframe[title="Captured sheet"]')
+    slots = document.locator(".label-slot")
+    expect(slots).to_have_count(4)
+    expect(
+        slots.nth(0).get_by_text("Nursery · Test Nursery", exact=True)
+    ).to_have_count(1)
+    expect(slots.nth(3).locator(".label-scientific")).to_have_text("Test shared pot")
+    assert slots.evaluate_all("""nodes => nodes.map(n => {
+        const r = n.getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];
+    })""") == [[0, i * 144, 384, 144] for i in range(4)]
+    assert document.locator("style").evaluate(
+        "(node) => node.textContent.includes('size: 4in 6in')"
+    )
+    pot_page.get_by_role("button", name="Clear sheet", exact=True).click()
+    expect(pot_page.locator("[data-label-sheet-status]")).to_have_text("0 of 4 labels")
     page.get_by_role("button", name="Add plant to this pot", exact=True).click()
     expect(
         page.get_by_label("Pot", exact=True).locator("option:checked")

@@ -648,6 +648,8 @@ details[open] > summary { margin-bottom: 0.75rem; }
 .print-label svg { display: block; width: min(100%, 19rem); height: auto; }
 .label-code { margin-bottom: .25rem; }
 .label-preview .btn { margin-top: .6rem; }
+.label-sheet-controls { margin-top: .8rem; }
+.label-sheet-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 .species-register { margin-block: 1rem; }
 .genus-disclosure { background: var(--paper); }
